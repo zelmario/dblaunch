@@ -1,0 +1,373 @@
+tests.cmd:1	anydbver deploy os:el7 pg:12.17
+tests.cmd:2	anydbver deploy os:el8 pg:12.17
+tests.cmd:3	anydbver deploy os:el7 ppg:13.5
+tests.cmd:4	anydbver deploy os:el8 pg:14
+tests.cmd:5	anydbver deploy k3d k8s-ps:0.7.0
+tests.cmd:6	anydbver deploy node0 psmdb:latest,replica-set=rs0,role=shard pbm node1 psmdb:latest,replica-set=rs0,role=shard,master=node0 pbm node2 psmdb:latest,replica-set=rs0,role=shard,master=node0 pbm node3 psmdb:latest,replica-set=rs1,role=shard pbm node4 psmdb:latest,replica-set=rs1,role=shard,master=node3 pbm node5 psmdb:latest,replica-set=rs1,role=shard,master=node3 pbm node6 psmdb:latest,replica-set=cfg0,role=cfg pbm node7 psmdb:latest,replica-set=cfg0,role=cfg,master=node6 pbm node8 psmdb:latest,replica-set=cfg0,role=cfg,master=node6 pbm node9 psmdb:latest mongos-cfg:cfg0/node6,node7,node8 mongos-shard:rs0/node0,node1,node2,rs1/node3,node4,node5
+tests.cmd:7	anydbver deploy psmdb:4.2,replica-set=rs0,role=shard node1 psmdb:4.2,replica-set=rs0,role=shard,master=node0 node2 psmdb:4.2,replica-set=rs0,role=shard,master=node0 node3 psmdb:4.2,replica-set=rs1,role=shard node4 psmdb:4.2,replica-set=rs1,role=shard,master=node3 node5 psmdb:4.2,replica-set=rs1,role=shard,master=node3 node6 psmdb:4.2,replica-set=cfg0,role=cfg node7 psmdb:4.2,replica-set=cfg0,role=cfg,master=node6 node8 psmdb:4.2,replica-set=cfg0,role=cfg,master=node6 node9 psmdb:4.2 mongos-cfg:cfg0/node6,node7,node8 mongos-shard:rs0/node0,node1,node2,rs1/node3,node4,node5
+tests.cmd:8	anydbver deploy ldap node1 ldap-master:default psmdb:5.0
+tests.cmd:9	anydbver deploy k3d cert-manager:1.7.2 k8s-pg:2.3.1
+tests.cmd:10	anydbver deploy node0 ps:8.0,group-replication node1 ps:8.0,group-replication,master=node0 node2 ps:8.0,mysql-router,master=node0
+tests.cmd:11	anydbver deploy ps:5.7 node1 ps:5.7,master=node0 node2 ps:5.7,master=node1 node3 percona-orchestrator:latest,master=node0
+tests.cmd:12	anydbver deploy pxc node1 pxc:latest,master=node0,galera node2 pxc:latest,master=node0,galera
+tests.cmd:13	anydbver deploy node0 ppg:latest,wal=logical node1 ppg:latest,primary=node0,wal=logical
+tests.cmd:14	anydbver deploy node0 pg:latest,wal=logical node1 pg:latest,primary=node0,wal=logical
+tests.cmd:15	anydbver deploy node0 psmdb pbm
+tests.cmd:16	anydbver deploy k8s-minio k8s-pxc:1.13.0
+tests.cmd:17	anydbver deploy k8s-pg:2.2.0,db-version=13
+tests.cmd:18	anydbver deploy ppg pgbackrest
+tests.cmd:19	anydbver deploy ps:5.7 node1 ps:5.7,master=node0 node2 percona-proxysql:latest,master=node0
+tests.cmd:20	anydbver deploy ps:5.7 node1 sysbench:latest,mysql=node0
+tests.cmd:21	anydbver deploy pg:16 repmgr node1 pg:16,master=node0 repmgr node2 pg:16,master=node0 repmgr
+tests.cmd:22	anydbver deploy valkey:unstable,docker-image node1 valkey:unstable,docker-image,master=node0 node2 valkey:unstable,docker-image,master=node0
+tests.cmd:23	anydbver deploy pg patroni node1 pg:master=node0 patroni:master=node0 node2 pg:master=node0 patroni:master=node0
+tests.cmd:24	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-mongo:1.14.0,cluster-name=db1
+tests.cmd:25	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-pg:2.4.0,cluster-name=db1,helm
+tests.cmd:26	anydbver deploy pmm:2.42.0,docker-image,port=12443 node1 ps:latest,group-replication pmm-client:2.42.0-6,server=node0 node2 ps:latest,group-replication,master=node1 pmm-client:2.42.0-6,server=node0 node3 ps:latest,group-replication,master=node1 pmm-client:2.42.0-6,server=node0
+tests.cmd:27	anydbver deploy mysql:5.7.35 os:el7 node1 mysql:5.7.35,master=node0 os:el7
+tests.cmd:28	anydbver deploy pxc:5.7 node1 pxc:5.7,master=node0 node2 pxc:5.7,master=node1,galera node3 pxc:5.7,master=node1,galera
+tests.cmd:29	anydbver deploy ps:5.7.35 node1 ps:5.7.35,master=node0
+tests.cmd:30	anydbver deploy ps:8.0,nogtid node1 ps:8.0,nogtid,master=node0
+tests.cmd:31	anydbver deploy ppg:latest pgbackrest
+tests.cmd:32	anydbver deploy node0 ps:8.0,group-replication node1 ps:8.0,group-replication,master=node0 node2 ps:8.0,mysql-router,master=node0 node3 ps:8.0 sysbench:latest,mysql=node2,port=6446,oltprw
+tests.cmd:33	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+tests.cmd:34	anydbver deploy minio:docker-image node1 pg pgbackrest:s3=node0
+tests.cmd:35	anydbver deploy node0 k3d k8s-pg:2.4.1 node1 k3d k8s-pg:2.4.1
+tests.cmd:36	anydbver deploy mariadb
+tests.cmd:37	anydbver deploy mariadb:latest,galera node1 mariadb:latest,master=node0,galera node2 mariadb:latest,master=node0,galera
+tests.cmd:38	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-pg:2.4.1 k8s-pg:2.4.1,namespace=pgo1,standby
+tests.cmd:39	anydbver deploy k3d:latest,ingress=443,ingress-type=nginxinc,nodes=3,host-alias="172.17.0.1:r1.percona.local|r2.percona.local|r3.percona.local" cert-manager k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db1 k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db2 k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db3
+tests.cmd:40	anydbver deploy ps node1 ps sysbench:latest,mysql=node0,oltprw
+tests.cmd:41	anydbver deploy minio:docker-image node1 psmdb:latest,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:latest,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 psmdb:latest,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+tests.cmd:42	anydbver deploy haproxy-pg:node1,node2,node3 node1 pg:clustercheck node2 pg:master=node1,clustercheck node3 pg:master=node1,clustercheck
+tests.cmd:43	anydbver deploy pg node1 barman:source=node0
+tests.cmd:44	anydbver deploy pg node1 barman:source=node0,method=streaming-only pg
+tests.cmd:45	anydbver deploy ppg:16 patroni:cluster=cluster11 node1 ppg:16,master=node0 patroni:master=node0,cluster=cluster11 node2 ppg:16,master=node0 patroni:master=node0,cluster=cluster11 node3 ppg:16 patroni:standby=node0,cluster=cluster12 node4 ppg:16,master=node3 patroni:master=node3,cluster=cluster12
+tests.cmd:46	anydbver deploy pmm:3.3.1,docker-image,port=12443 node1 ps:latest pmm-client:3.3.1-7,server=node0:8443
+tests.cmd:47	anydbver deploy pgbouncer:node1,node2,node3 node1 pg node2 pg:master=node1 node3 pg:master=node1
+tests.cmd:48	anydbver deploy ppg:16 patroni:cluster=cluster1 pgbackrest node1 ppg:16,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node2 ppg:16,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node3 haproxy-patroni:node0,node1,node2 node4 pgbouncer:node3
+tests.cmd:49	anydbver deploy k3d k8s-pmm-ha:1.4.1,size=small
+tests.cmd:50	anydbver deploy k3d k8s-cnpg:1.30.0
+tests.cmd:51	anydbver deploy k3d k8s-cnpg:1.30.0,replicas=1,db-version=17
+tests.cmd:52	anydbver deploy k3d k8s-crunchy:5.8.8
+tests.cmd:53	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,db-version=17
+tests.cmd:54	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-crunchy:5.8.8,replicas=1
+tests.cmd:55	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,expose
+tests.cmd:56	anydbver deploy clickhouse:26.8 os:el9
+tests.cmd:57	anydbver deploy clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,master=node0
+tests.cmd:58	anydbver deploy clickhouse:26.8,docker-image node1 clickhouse:26.8,docker-image,master=node0
+tests.cmd:59	anydbver deploy node0 os:el9 psmdb:8.3,replica-set=rs0 mongot node1 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot
+help_examples:haproxy-patroni	anydbver deploy ppg:16 patroni:cluster=cluster1 pgbackrest node1 ppg:16,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node2 ppg:16,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node3 haproxy-patroni:node0,node1,node2 node4 pgbouncer:node3
+help_examples:mongodb	anydbver deploy mongodb:8.0
+help_examples:mongodb	anydbver deploy mongodb:9.0,replica-set=rs0 node1 mongodb:9.0,replica-set=rs0,master=node0 node2 mongodb:9.0,replica-set=rs0,master=node0
+help_examples:nfs-client	anydbver deploy nfs node1 pg nfs-client:server=node0
+help_examples:nfs-server	anydbver deploy nfs node1 pg nfs-client:server=node0
+help_examples:nfs-server	anydbver deploy nfs node1 pg patroni pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node2 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node3 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0
+help_examples:percona-orchestrator	anydbver deploy ps:5.7 node1 ps:5.7,master=node0 node2 ps:5.7,master=node1 node3 percona-orchestrator:latest,master=node0
+help_examples:percona-postgresql	anydbver deploy node0 ppg:latest pgbackrest
+help_examples:percona-postgresql	anydbver deploy ppg:18,tde=vault,tde-wal
+help_examples:percona-server	anydbver deploy ps:5.7.35 node1 ps:5.7.35,master=node0
+help_examples:percona-server	anydbver deploy ps:8.0,nogtid node1 ps:8.0,nogtid,master=node0
+help_examples:percona-server	anydbver deploy ps:8.0,rocksdb,sql=http://UIdgE4sXPBTcBB4eEawU:7UdlDzBF769dbIOMVILV@172.17.0.1:9000/sampledb/world.sql percona-xtrabackup:8.0
+help_examples:percona-server	anydbver deploy ps:latest,expose=3306
+help_examples:pgbackrest	anydbver deploy minio:docker-image node1 pg pgbackrest:s3=node0
+help_examples:pgbackrest	anydbver deploy minio:docker-image,admin-port=9091:9090 node1 pg pgbackrest:s3=node0
+help_examples:pgbackrest	anydbver deploy node0 ppg:latest pgbackrest
+help_examples:pmm-server	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+help_examples:sysbench	anydbver deploy node0 ps:8.0,group-replication node1 ps:8.0,group-replication,master=node0 node2 ps:8.0,mysql-router,master=node0 node3 ps:8.0 sysbench:latest,mysql=node2,port=6446,oltprw
+.claude/skills/anydbver/SKILL.md:72	anydbver deploy ps
+.claude/skills/anydbver/SKILL.md:73	anydbver deploy pg:18
+.claude/skills/anydbver/SKILL.md:74	anydbver deploy psmdb:8.0
+.claude/skills/anydbver/SKILL.md:77	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+.claude/skills/anydbver/SKILL.md:78	anydbver deploy node0 pg:18,wal=logical node1 pg:18,primary=node0,wal=logical
+.claude/skills/anydbver/SKILL.md:81	anydbver deploy pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+.claude/skills/anydbver/SKILL.md:84	anydbver deploy psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,master=node0 node2 psmdb:8.0,replica-set=rs0,master=node0
+.claude/skills/anydbver/SKILL.md:89	anydbver deploy pg patroni node1 pg:master=node0 patroni:master=node0 node2 pg:master=node0 patroni:master=node0
+.claude/skills/anydbver/SKILL.md:94	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest pmm-client:3.7.0-7,server=node0:8443
+.claude/skills/anydbver/SKILL.md:98	anydbver --namespace=PS-9999 deploy ps:8.4.5 node1 ps:8.4.5,master=node0
+.claude/skills/anydbver/SKILL.md:101	anydbver deploy k3d k8s-pxc:1.17.0
+.claude/skills/anydbver/references/anatomy.md:68	anydbver --namespace=PS-9999 --keep deploy node2 ps:8.4.5,master=node1
+.claude/skills/anydbver/references/anatomy.md:91	anydbver deploy valkey:unstable,docker-image
+.claude/skills/anydbver/references/anatomy.md:94	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443
+.claude/skills/anydbver/references/anatomy.md:101	anydbver deploy ps
+.claude/skills/anydbver/references/anatomy.md:105	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+.claude/skills/anydbver/references/anatomy.md:109	anydbver --namespace=ticket-1234 deploy ppg:17 patroni:cluster=cluster1 pgbackrest node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest
+.claude/skills/anydbver/references/anatomy.md:115	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-pg:2.7.0 k8s-pg:2.7.0,namespace=pgo1,standby
+.claude/skills/anydbver/references/anatomy.md:120	anydbver deploy install psmdb:4.2.12 cache:psmdb-4.2.12
+.claude/skills/anydbver/references/anatomy.md:121	anydbver deploy default psmdb:4.2.12 replica-set:rs0 node1 psmdb:4.2.12 master:default replica-set:rs0 node2 psmdb:4.2.12 master:default replica-set:rs0
+.claude/skills/anydbver/references/docker-image-and-cache.md:11	anydbver deploy valkey:unstable,docker-image node1 valkey:unstable,docker-image,master=node0 node2 valkey:unstable,docker-image,master=node0
+.claude/skills/anydbver/references/docker-image-and-cache.md:16	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+.claude/skills/anydbver/references/docker-image-and-cache.md:21	anydbver deploy minio:docker-image node1 pg pgbackrest:s3=node0
+.claude/skills/anydbver/references/examples.md:11	anydbver deploy ps
+.claude/skills/anydbver/references/examples.md:12	anydbver deploy ps:8.4
+.claude/skills/anydbver/references/examples.md:13	anydbver deploy ps:8.4.5
+.claude/skills/anydbver/references/examples.md:14	anydbver deploy mysql:8.4
+.claude/skills/anydbver/references/examples.md:15	anydbver deploy mariadb:11.4
+.claude/skills/anydbver/references/examples.md:18	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+.claude/skills/anydbver/references/examples.md:21	anydbver deploy mysql:8.4 os:el9 node1 mysql:8.4,master=node0 os:el9
+.claude/skills/anydbver/references/examples.md:24	anydbver deploy ps:8.4,nogtid node1 ps:8.4,nogtid,master=node0
+.claude/skills/anydbver/references/examples.md:27	anydbver deploy ps:latest,expose=3306
+.claude/skills/anydbver/references/examples.md:34	anydbver deploy pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+.claude/skills/anydbver/references/examples.md:39	anydbver deploy pxc:8.0 node1 pxc:8.0,master=node0 node2 pxc:8.0,master=node1,galera node3 pxc:8.0,master=node1,galera
+.claude/skills/anydbver/references/examples.md:45	anydbver deploy mariadb:11.4,galera node1 mariadb:11.4,master=node0,galera node2 mariadb:11.4,master=node0,galera
+.claude/skills/anydbver/references/examples.md:55	anydbver deploy node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0
+.claude/skills/anydbver/references/examples.md:65	anydbver deploy ps:8.4 node1 ps:8.4,master=node0 node2 percona-proxysql:latest,master=node0
+.claude/skills/anydbver/references/examples.md:68	anydbver deploy ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node1 node3 percona-orchestrator:latest,master=node0
+.claude/skills/anydbver/references/examples.md:75	anydbver deploy ps:8.0,rocksdb,sql=http://user:pass@172.17.0.1:9000/sampledb/world.sql percona-xtrabackup:8.0
+.claude/skills/anydbver/references/examples.md:84	anydbver deploy node0 pg:18,wal=logical node1 pg:18,primary=node0,wal=logical
+.claude/skills/anydbver/references/examples.md:88	anydbver deploy pg:18 repmgr node1 pg:18,master=node0 repmgr node2 pg:18,master=node0 repmgr
+.claude/skills/anydbver/references/examples.md:97	anydbver deploy pg patroni node1 pg:master=node0 patroni:master=node0 node2 pg:master=node0 patroni:master=node0
+.claude/skills/anydbver/references/examples.md:102	anydbver deploy haproxy-pg:node1,node2,node3 node1 pg:clustercheck node2 pg:master=node1,clustercheck node3 pg:master=node1,clustercheck
+.claude/skills/anydbver/references/examples.md:108	anydbver deploy pgbouncer:node1,node2,node3 node1 pg node2 pg:master=node1 node3 pg:master=node1
+.claude/skills/anydbver/references/examples.md:114	anydbver deploy ppg:17 patroni:cluster=cluster1 pgbackrest node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node3 haproxy-patroni:node0,node1,node2 node4 pgbouncer:node3
+.claude/skills/anydbver/references/examples.md:122	anydbver deploy ppg:17 patroni:cluster=cluster11 node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node3 ppg:17 patroni:standby=node0,cluster=cluster12 node4 ppg:17,master=node3 patroni:master=node3,cluster=cluster12
+.claude/skills/anydbver/references/examples.md:133	anydbver deploy ppg:18,tde
+.claude/skills/anydbver/references/examples.md:134	anydbver deploy ppg:18,tde=vault,tde-wal os:el9
+.claude/skills/anydbver/references/examples.md:145	anydbver deploy pg node1 barman:source=node0
+.claude/skills/anydbver/references/examples.md:148	anydbver deploy pg node1 barman:source=node0,method=streaming-only pg
+.claude/skills/anydbver/references/examples.md:155	anydbver deploy node0 psmdb pbm
+.claude/skills/anydbver/references/examples.md:158	anydbver deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+.claude/skills/anydbver/references/examples.md:164	anydbver deploy ldap node1 ldap-master:default psmdb:8.0
+.claude/skills/anydbver/references/examples.md:167	anydbver deploy node0 os:el9 psmdb:8.3,replica-set=rs0 mongot node1 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot node2 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot
+.claude/skills/anydbver/references/examples.md:187	anydbver deploy psmdb:8.0,replica-set=rs0,role=shard node1 psmdb:8.0,replica-set=rs0,role=shard,master=node0 node2 psmdb:8.0,replica-set=rs0,role=shard,master=node0 node3 psmdb:8.0,replica-set=rs1,role=shard node4 psmdb:8.0,replica-set=rs1,role=shard,master=node3 node5 psmdb:8.0,replica-set=rs1,role=shard,master=node3 node6 psmdb:8.0,replica-set=cfg0,role=cfg node7 psmdb:8.0,replica-set=cfg0,role=cfg,master=node6 node8 psmdb:8.0,replica-set=cfg0,role=cfg,master=node6 node9 psmdb:8.0 mongos-cfg:cfg0/node6,node7,node8 mongos-shard:rs0/node0,node1,node2,rs1/node3,node4,node5
+.claude/skills/anydbver/references/examples.md:209	anydbver deploy clickhouse:26.8 os:el9
+.claude/skills/anydbver/references/examples.md:216	anydbver deploy clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,master=node0
+.claude/skills/anydbver/references/examples.md:235	anydbver deploy clickhouse:26.8,docker-image node1 clickhouse:26.8,docker-image,master=node0
+.claude/skills/anydbver/references/examples.md:244	anydbver deploy minio:docker-image node1 pg:18 pgbackrest:s3=node0
+.claude/skills/anydbver/references/examples.md:247	anydbver deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+.claude/skills/anydbver/references/examples.md:260	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest,group-replication pmm-client:3.7.0-7,server=node0:8443 node2 ps:latest,group-replication,master=node1 pmm-client:3.7.0-7,server=node0:8443 node3 ps:latest,group-replication,master=node1 pmm-client:3.7.0-7,server=node0:8443
+.claude/skills/anydbver/references/examples.md:266	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest pmm-client:3.7.0-7,server=node0:8443
+.claude/skills/anydbver/references/examples.md:270	anydbver deploy pmm:2.42.0,docker-image,port=12443 node1 ps:latest pmm-client:2.42.0-6,server=node0
+.claude/skills/anydbver/references/examples.md:274	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+.claude/skills/anydbver/references/examples.md:291	anydbver deploy node0 coroot node1 psmdb:latest,replica-set=rs0 coroot-client:server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0 node3 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:297	anydbver deploy node0 coroot:port=9080 node1 ppg:17 coroot-client:server=node0 node2 ppg:17,master=node1 coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:302	anydbver deploy node0 coroot:port=9080 node1 ps:latest coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:306	anydbver deploy node0 coroot node1 pxc:8.0 coroot-client:server=node0 node2 pxc:8.0,master=node1 coroot-client:server=node0 node3 pxc:8.0,master=node1 coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:312	anydbver deploy node0 coroot:port=9080 node1 valkey:latest,docker-image coroot-client:server=node0 node2 mysql:latest,docker-image coroot-client:server=node0 node3 postgresql:16,docker-image coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:318	anydbver deploy node0 pmm:3.7.0,docker-image,port=12443 node1 coroot:port=9080 node2 ps:latest pmm-client:3.7.0-7,server=node0:8443 coroot-client:server=node1
+.claude/skills/anydbver/references/examples.md:323	anydbver deploy --keep node0 coroot:port=9080 node1 ppg:17 coroot-client:server=node0 node2 valkey:latest,docker-image coroot-client:server=node0
+.claude/skills/anydbver/references/examples.md:350	anydbver deploy k3d k8s-pxc:1.17.0
+.claude/skills/anydbver/references/examples.md:353	anydbver deploy k8s-minio k8s-pxc:1.17.0
+.claude/skills/anydbver/references/examples.md:356	anydbver deploy k3d k8s-ps:0.10.0
+.claude/skills/anydbver/references/examples.md:359	anydbver deploy k3d cert-manager:1.14.2 k8s-pg:2.7.0
+.claude/skills/anydbver/references/examples.md:362	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-pg:2.7.0 k8s-pg:2.7.0,namespace=pgo1,standby
+.claude/skills/anydbver/references/examples.md:367	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-pg:2.7.0,cluster-name=db1,helm
+.claude/skills/anydbver/references/examples.md:372	anydbver deploy k8s-pg:2.7.0,db-version=16
+.claude/skills/anydbver/references/examples.md:375	anydbver deploy k3d k8s-cnpg:1.30.0
+.claude/skills/anydbver/references/examples.md:378	anydbver deploy k3d k8s-cnpg:1.30.0,replicas=1,db-version=17,storage=5Gi
+.claude/skills/anydbver/references/examples.md:381	anydbver deploy k3d k8s-cnpg:1.30.0 k8s-cnpg:1.30.0,cluster-name=db1,namespace=pg1
+.claude/skills/anydbver/references/examples.md:384	anydbver deploy k3d k8s-crunchy:5.8.8
+.claude/skills/anydbver/references/examples.md:387	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,db-version=17,storage=5Gi
+.claude/skills/anydbver/references/examples.md:390	anydbver deploy k3d k8s-crunchy:6.0.2,cluster-name=db1,namespace=pg1
+.claude/skills/anydbver/references/examples.md:393	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-crunchy:5.8.8,replicas=1
+.claude/skills/anydbver/references/examples.md:396	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,expose,s3=https://KEY:SECRET@s3.eu-west-1.amazonaws.com/my-backups,region=eu-west-1
+.claude/skills/anydbver/references/examples.md:399	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1
+.claude/skills/anydbver/references/examples.md:405	anydbver deploy k3d:latest,ingress=443,ingress-type=nginxinc,nodes=3,host-alias="172.17.0.1:r1.percona.local|r2.percona.local|r3.percona.local" cert-manager k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db3
+.claude/skills/anydbver/references/examples.md:428	anydbver deploy k3d k8s-pmm-ha:1.4.1
+.claude/skills/anydbver/references/examples.md:431	anydbver deploy k3d k8s-pmm-ha:1.4.1,size=small,password=mysecret
+.claude/skills/anydbver/references/examples.md:434	anydbver deploy k3d:nodes=3 k8s-pmm-ha:1.4.1,size=full
+.claude/skills/anydbver/references/examples.md:437	anydbver deploy k3d k8s-pmm-ha:1.4.1,values=/path/to/extra.yaml
+.claude/skills/anydbver/references/examples.md:458	anydbver deploy ldap node1 ldap-master:default psmdb:8.0
+.claude/skills/anydbver/references/examples.md:461	anydbver deploy node0 os:jammy kerberos node1 os:el8 psmdb:latest,kerberos-server=node0
+.claude/skills/anydbver/references/examples.md:470	anydbver deploy nfs node1 pg nfs-client:server=node0
+.claude/skills/anydbver/references/examples.md:473	anydbver deploy nfs node1 pg nfs-client:server=node0,mount=/data/shared
+.claude/skills/anydbver/references/examples.md:476	anydbver deploy nfs node1 pg patroni pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node2 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node3 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0
+.claude/skills/anydbver/references/examples.md:488	anydbver deploy ps:8.4 node1 sysbench:latest,mysql=node0
+.claude/skills/anydbver/references/examples.md:491	anydbver deploy node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0 node3 ps:8.4 sysbench:latest,mysql=node2,port=6446,oltprw
+.claude/skills/anydbver/references/examples.md:505	anydbver --namespace=PS-9999 deploy ps:8.4.5 node1 ps:8.4.5,master=node0
+.claude/skills/anydbver/references/examples.md:508	anydbver --namespace=PG-1234 deploy node0 pg:18.1,wal=logical node1 pg:18.1,primary=node0,wal=logical
+.claude/skills/anydbver/references/examples.md:528	anydbver --namespace=multi deploy pmm:3.7.0,docker-image,port=12443 node1 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 pg:18 pmm-client:3.7.0-7,server=node0:8443 node3 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443
+.claude/skills/anydbver/references/examples.md:538	anydbver --namespace=mysql-test deploy ps:8.4 node1 ps:8.4,master=node0
+.claude/skills/anydbver/references/examples.md:539	anydbver --namespace=pg-test deploy pg:18 node1 pg:18,primary=node0
+.claude/skills/anydbver/references/examples.md:550	anydbver deploy node0 ps
+.claude/skills/anydbver/references/examples.md:551	anydbver deploy --keep node1 ps:master=node0
+.claude/skills/anydbver/references/options.md:240	anydbver deploy clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,master=node0
+.claude/skills/anydbver/references/products.md:114	anydbver deploy node0 os:sles15 pg:17
+.claude/skills/anydbver/references/topologies.md:17	anydbver deploy ps
+.claude/skills/anydbver/references/topologies.md:18	anydbver deploy pg:18
+.claude/skills/anydbver/references/topologies.md:19	anydbver deploy psmdb:8.0
+.claude/skills/anydbver/references/topologies.md:20	anydbver deploy mariadb:11.4
+.claude/skills/anydbver/references/topologies.md:21	anydbver deploy valkey:unstable,docker-image
+.claude/skills/anydbver/references/topologies.md:42	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+.claude/skills/anydbver/references/topologies.md:45	anydbver deploy ps:8.4,nogtid node1 ps:8.4,nogtid,master=node0
+.claude/skills/anydbver/references/topologies.md:48	anydbver deploy node0 pg:18,wal=logical node1 pg:18,primary=node0,wal=logical
+.claude/skills/anydbver/references/topologies.md:52	anydbver deploy psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,master=node0 node2 psmdb:8.0,replica-set=rs0,master=node0
+.claude/skills/anydbver/references/topologies.md:77	anydbver deploy pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+.claude/skills/anydbver/references/topologies.md:95	anydbver deploy mariadb:11.4,galera node1 mariadb:11.4,master=node0,galera node2 mariadb:11.4,master=node0,galera
+.claude/skills/anydbver/references/topologies.md:105	anydbver deploy node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0
+.claude/skills/anydbver/references/topologies.md:125	anydbver deploy pg patroni node1 pg:master=node0 patroni:master=node0 node2 pg:master=node0 patroni:master=node0
+.claude/skills/anydbver/references/topologies.md:130	anydbver deploy ppg:17 patroni:cluster=cluster1 pgbackrest node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node3 haproxy-patroni:node0,node1,node2 node4 pgbouncer:node3
+.claude/skills/anydbver/references/topologies.md:152	anydbver deploy ppg:17 patroni:cluster=cluster11 node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node3 ppg:17 patroni:standby=node0,cluster=cluster12 node4 ppg:17,master=node3 patroni:master=node3,cluster=cluster12
+.claude/skills/anydbver/references/topologies.md:165	anydbver deploy pg:18 repmgr node1 pg:18,master=node0 repmgr node2 pg:18,master=node0 repmgr
+.claude/skills/anydbver/references/topologies.md:192	anydbver deploy pg patroni pgbackrest node1 pg:master=node0 patroni:master=node0 pgbackrest node2 pg:master=node0 patroni:master=node0 pgbackrest
+.claude/skills/anydbver/references/topologies.md:202	anydbver deploy minio:docker-image node1 pg:18 pgbackrest:s3=node0
+.claude/skills/anydbver/references/topologies.md:208	anydbver deploy nfs node1 pg patroni pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node2 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node3 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0
+.claude/skills/anydbver/references/topologies.md:219	anydbver deploy pg node1 barman:source=node0
+.claude/skills/anydbver/references/topologies.md:220	anydbver deploy pg node1 barman:source=node0,method=streaming-only pg
+.claude/skills/anydbver/references/topologies.md:226	anydbver deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+.claude/skills/anydbver/references/topologies.md:238	anydbver deploy ps:8.0 percona-xtrabackup:8.0
+.claude/skills/anydbver/references/topologies.md:249	anydbver deploy k3d
+.claude/skills/anydbver/references/topologies.md:259	anydbver deploy k3d k8s-pxc:1.17.0
+.claude/skills/anydbver/references/topologies.md:260	anydbver deploy k8s-minio k8s-pxc:1.17.0
+.claude/skills/anydbver/references/topologies.md:268	anydbver deploy k3d k8s-ps:0.10.0
+.claude/skills/anydbver/references/topologies.md:274	anydbver deploy k3d cert-manager:1.14.2 k8s-pg:2.7.0
+.claude/skills/anydbver/references/topologies.md:275	anydbver deploy k8s-pg:2.7.0,db-version=16
+.claude/skills/anydbver/references/topologies.md:276	anydbver deploy k3d k8s-pg:2.7.0 k8s-pg:2.7.0,namespace=pgo1,standby
+.claude/skills/anydbver/references/topologies.md:282	anydbver deploy k3d k8s-cnpg:1.30.0
+.claude/skills/anydbver/references/topologies.md:283	anydbver deploy k3d k8s-cnpg:1.30.0,replicas=1,db-version=17
+.claude/skills/anydbver/references/topologies.md:284	anydbver deploy k3d k8s-cnpg:1.30.0,storage=5Gi,memory=1Gi
+.claude/skills/anydbver/references/topologies.md:285	anydbver deploy k3d k8s-cnpg:1.30.0 k8s-cnpg:1.30.0,cluster-name=db1,namespace=pg1
+.claude/skills/anydbver/references/topologies.md:302	anydbver deploy k3d k8s-crunchy:5.8.8
+.claude/skills/anydbver/references/topologies.md:303	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,db-version=17
+.claude/skills/anydbver/references/topologies.md:304	anydbver deploy k3d k8s-crunchy:5.8.8,storage=5Gi,memory=1Gi
+.claude/skills/anydbver/references/topologies.md:305	anydbver deploy k3d k8s-crunchy:6.0.2,cluster-name=db1,namespace=pg1
+.claude/skills/anydbver/references/topologies.md:308	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-crunchy:5.8.8,replicas=1
+.claude/skills/anydbver/references/topologies.md:311	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,expose,s3=https://KEY:SECRET@s3.eu-west-1.amazonaws.com/my-backups,region=eu-west-1
+.claude/skills/anydbver/references/topologies.md:340	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1
+.claude/skills/anydbver/references/topologies.md:346	anydbver deploy k3d:latest,ingress=443,ingress-type=nginxinc,nodes=3,host-alias="172.17.0.1:r1.percona.local|r2.percona.local|r3.percona.local" cert-manager k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db3
+.claude/skills/anydbver/references/topologies.md:358	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-pg:2.7.0,cluster-name=db1,helm
+.claude/skills/anydbver/references/troubleshooting.md:49	anydbver deploy ps:latest,expose=3307
+.claude/skills/anydbver/references/troubleshooting.md:50	anydbver deploy pmm:3.7.0,docker-image,port=12444
+MONGO.md:13	anydbver deploy install psmdb:4.2.12 cache:psmdb-4.2.12
+MONGO.md:14	anydbver deploy default hostname:rs0-0 cache:psmdb-4.2.12 node1 hostname:rs0-1 cache:psmdb-4.2.12 node2 hostname:rs0-2 cache:psmdb-4.2.12 node3 hostname:rs1-0 cache:psmdb-4.2.12 node4 hostname:rs1-1 cache:psmdb-4.2.12 node5 hostname:rs1-2 cache:psmdb-4.2.12 node6 hostname:rs2-0 cache:psmdb-4.2.12 node7 hostname:rs2-1 cache:psmdb-4.2.12 node8 hostname:rs2-2 cache:psmdb-4.2.12 node9 hostname:cfg0-0 cache:psmdb-4.2.12 node10 hostname:cfg0-1 cache:psmdb-4.2.12 node11 hostname:cfg0-2 cache:psmdb-4.2.12 node12 hostname:route1 cache:psmdb-4.2.12 node13 hostname:route1 cache:psmdb-4.2.12 node14 hostname:route1 cache:psmdb-4.2.12 default psmdb:4.2.12 replica-set:rs0 shardsrv node1 psmdb:4.2.12 master:rs0-0 replica-set:rs0 shardsrv node2 psmdb:4.2.12 master:rs0-0 replica-set:rs0 shardsrv node3 psmdb:4.2.12 replica-set:rs1 shardsrv node4 psmdb:4.2.12 master:rs1-0 replica-set:rs1 shardsrv node5 psmdb:4.2.12 master:rs1-0 replica-set:rs1 shardsrv node6 psmdb:4.2.12 replica-set:rs2 shardsrv node7 psmdb:4.2.12 master:rs2-0 replica-set:rs2 shardsrv node8 psmdb:4.2.12 master:rs2-0 replica-set:rs2 shardsrv node9 psmdb:4.2.12 replica-set:cfg0 configsrv node10 psmdb:4.2.12 master:cfg0-0 replica-set:cfg0 configsrv node11 psmdb:4.2.12 master:cfg0-0 replica-set:cfg0 configsrv node12 psmdb:4.2.12 mongos-cfg:cfg0/cfg0-0,cfg0-1,cfg0-2 mongos-shard:rs0/rs0-0,rs0-1,rs0-2,rs1/rs1-0,rs1-1,rs1-2,rs2/rs2-0,rs2-1,rs2-2 node13 psmdb:4.2.12 mongos-cfg:cfg0/cfg0-0,cfg0-1,cfg0-2 node14 psmdb:4.2.12 mongos-cfg:cfg0/cfg0-0,cfg0-1,cfg0-2
+README.md:62	anydbver deploy percona-server:8.0
+README.md:63	anydbver deploy percona-server
+README.md:64	anydbver deploy ps
+README.md:65	anydbver deploy minio:docker-image node1 pg pgbackrest:s3=node0
+README.md:66	anydbver deploy node0 coroot:port=9080 node1 psmdb:latest,replica-set=rs0 coroot-client:server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0
+README.md:145	anydbver deploy k3d:latest,ingress=443,ingress-type=nginxinc,nodes=3,host-alias="172.17.0.1:r1.percona.local|r2.percona.local|r3.percona.local" cert-manager k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db1 k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db2 k8s-psmdb:1.16.2,replicas=1,shards=0,namespace=db3
+README.md:146	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-mongo:1.14.0,cluster-name=db1
+README.md:151	anydbver deploy ps
+README.md:152	anydbver deploy ps:latest
+README.md:153	anydbver deploy ps:8.0
+README.md:154	anydbver deploy ps:8.0.29
+README.md:170	anydbver deploy clickhouse:26.8,docker-image node1 clickhouse:26.8,docker-image,master=node0
+README.md:171	anydbver deploy valkey:unstable,docker-image node1 valkey:unstable,docker-image,master=node0 node2 valkey:unstable,docker-image,master=node0
+README.md:172	anydbver deploy pmm:2.42.0,docker-image,port=12443 node1 ps:latest,group-replication pmm-client:2.42.0-6,server=node0 node2 ps:latest,group-replication,master=node1 pmm-client:2.42.0-6,server=node0 node3 ps:latest,group-replication,master=node1 pmm-client:2.42.0-6,server=node0
+README.md:173	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+README.md:174	anydbver deploy minio:docker-image node1 pg pgbackrest:s3=node0
+README.md:228	anydbver deploy os:el8 ps
+README.md:229	anydbver deploy os:el9 ps
+README.md:234	anydbver deploy node0 ps
+README.md:235	anydbver deploy --keep node1 ps:master=node0
+claude-skill-evals/evals.json#install-cache-bug-repro-loop	anydbver deploy install ps:8.4.5 cache:ps-8.4.5
+claude-skill-evals/evals.json#k3d-cloudnativepg-single-instance	anydbver deploy k3d k8s-cnpg:1.30.0,replicas=1,db-version=17,storage=5Gi
+claude-skill-evals/evals.json#k3d-crunchy-postgres	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,db-version=17
+claude-skill-evals/evals.json#pmm-ha-tech-preview-single-node	anydbver deploy k3d k8s-pmm-ha:1.4.1
+instructions.md:92	anydbver deploy ps
+instructions.md:100	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+instructions.md:115	anydbver deploy ps
+instructions.md:118	anydbver deploy pg:18
+instructions.md:121	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+instructions.md:124	anydbver deploy pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+instructions.md:129	anydbver deploy psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,master=node0 node2 psmdb:8.0,replica-set=rs0,master=node0
+instructions.md:134	anydbver deploy ppg:17 patroni:cluster=cluster1 pgbackrest node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest
+instructions.md:138	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest pmm-client:3.7.0-7,server=node0:8443
+instructions.md:142	anydbver deploy k3d k8s-pxc:1.17.0
+instructions.md:261	anydbver deploy ps
+instructions.md:262	anydbver deploy ps:latest
+instructions.md:263	anydbver deploy ps:8.4
+instructions.md:264	anydbver deploy ps:8.4.5
+instructions.md:265	anydbver deploy ps:8.0
+instructions.md:284	anydbver deploy os:el8 ps
+instructions.md:285	anydbver deploy os:el9 pg:18
+instructions.md:286	anydbver deploy os:el10 pg:18
+instructions.md:287	anydbver deploy os:jammy kerberos
+instructions.md:288	anydbver deploy os:el8 ppg:17
+instructions.md:306	anydbver deploy node0 os:sles15
+instructions.md:464	anydbver deploy ps
+instructions.md:465	anydbver deploy ps:8.4
+instructions.md:466	anydbver deploy ps:8.4.5
+instructions.md:467	anydbver deploy mysql:8.4
+instructions.md:468	anydbver deploy mariadb:11.4
+instructions.md:471	anydbver deploy ps:8.4 node1 ps:8.4,master=node0
+instructions.md:474	anydbver deploy mysql:8.4 os:el9 node1 mysql:8.4,master=node0 os:el9
+instructions.md:477	anydbver deploy ps:8.4,nogtid node1 ps:8.4,nogtid,master=node0
+instructions.md:480	anydbver deploy ps:latest,expose=3306
+instructions.md:487	anydbver deploy pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+instructions.md:492	anydbver deploy pxc:8.0 node1 pxc:8.0,master=node0 node2 pxc:8.0,master=node1,galera node3 pxc:8.0,master=node1,galera
+instructions.md:498	anydbver deploy mariadb:11.4,galera node1 mariadb:11.4,master=node0,galera node2 mariadb:11.4,master=node0,galera
+instructions.md:506	anydbver deploy node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0
+instructions.md:516	anydbver deploy ps:8.4 node1 ps:8.4,master=node0 node2 percona-proxysql:latest,master=node0
+instructions.md:519	anydbver deploy ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node1 node3 percona-orchestrator:latest,master=node0
+instructions.md:527	anydbver deploy ps:8.0,rocksdb,sql=http://user:pass@172.17.0.1:9000/sampledb/world.sql percona-xtrabackup:8.0
+instructions.md:536	anydbver deploy node0 pg:18,wal=logical node1 pg:18,primary=node0,wal=logical
+instructions.md:540	anydbver deploy pg:18 repmgr node1 pg:18,master=node0 repmgr node2 pg:18,master=node0 repmgr
+instructions.md:549	anydbver deploy pg patroni node1 pg:master=node0 patroni:master=node0 node2 pg:master=node0 patroni:master=node0
+instructions.md:554	anydbver deploy haproxy-pg:node1,node2,node3 node1 pg:clustercheck node2 pg:master=node1,clustercheck node3 pg:master=node1,clustercheck
+instructions.md:560	anydbver deploy haproxy-pg:node1,node2,node3 percona-haproxy:2.8 node1 pg:clustercheck node2 pg:master=node1,clustercheck node3 pg:master=node1,clustercheck
+instructions.md:566	anydbver deploy haproxy-galera:node1,node2,node3 percona-haproxy:3.4 node1 pxc:8.0,clustercheck node2 pxc:8.0,master=node1,galera,clustercheck node3 pxc:8.0,master=node1,galera,clustercheck
+instructions.md:572	anydbver deploy pgbouncer:node1,node2,node3 node1 pg node2 pg:master=node1 node3 pg:master=node1
+instructions.md:578	anydbver deploy ppg:17 patroni:cluster=cluster1 pgbackrest node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster1 pgbackrest node3 haproxy-patroni:node0,node1,node2 node4 pgbouncer:node3
+instructions.md:586	anydbver deploy ppg:17 patroni:cluster=cluster11 node1 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node2 ppg:17,master=node0 patroni:master=node0,cluster=cluster11 node3 ppg:17 patroni:standby=node0,cluster=cluster12 node4 ppg:17,master=node3 patroni:master=node3,cluster=cluster12
+instructions.md:602	anydbver deploy ppg:18,tde
+instructions.md:605	anydbver deploy ppg:18,tde=vault,tde-wal os:el9
+instructions.md:627	anydbver deploy pg node1 barman:source=node0
+instructions.md:630	anydbver deploy pg node1 barman:source=node0,method=streaming-only pg
+instructions.md:637	anydbver deploy node0 psmdb pbm
+instructions.md:640	anydbver deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+instructions.md:646	anydbver deploy ldap node1 ldap-master:default psmdb:8.0
+instructions.md:659	anydbver deploy node0 os:el9 psmdb:8.3,replica-set=rs0 mongot
+instructions.md:662	anydbver deploy node0 os:el9 psmdb:8.3,replica-set=rs0 mongot node1 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot node2 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot
+instructions.md:687	anydbver deploy clickhouse
+instructions.md:688	anydbver deploy clickhouse:25.3 os:el8
+instructions.md:689	anydbver deploy clickhouse:26.9.20.23
+instructions.md:708	anydbver deploy clickhouse:26.8 os:el9
+instructions.md:711	anydbver deploy clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,master=node0
+instructions.md:716	anydbver deploy clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,master=node0,shard=2 node3 clickhouse:26.8,master=node0,shard=2
+instructions.md:736	anydbver deploy psmdb:8.0,replica-set=rs0,role=shard node1 psmdb:8.0,replica-set=rs0,role=shard,master=node0 node2 psmdb:8.0,replica-set=rs0,role=shard,master=node0 node3 psmdb:8.0,replica-set=rs1,role=shard node4 psmdb:8.0,replica-set=rs1,role=shard,master=node3 node5 psmdb:8.0,replica-set=rs1,role=shard,master=node3 node6 psmdb:8.0,replica-set=cfg0,role=cfg node7 psmdb:8.0,replica-set=cfg0,role=cfg,master=node6 node8 psmdb:8.0,replica-set=cfg0,role=cfg,master=node6 node9 psmdb:8.0 mongos-cfg:cfg0/node6,node7,node8 mongos-shard:rs0/node0,node1,node2,rs1/node3,node4,node5
+instructions.md:760	anydbver deploy minio:docker-image node1 pg:18 pgbackrest:s3=node0
+instructions.md:763	anydbver deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+instructions.md:773	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest,group-replication pmm-client:3.7.0-7,server=node0:8443 node2 ps:latest,group-replication,master=node1 pmm-client:3.7.0-7,server=node0:8443 node3 ps:latest,group-replication,master=node1 pmm-client:3.7.0-7,server=node0:8443
+instructions.md:779	anydbver deploy pmm:3.7.0,docker-image,port=12443 node1 ps:latest pmm-client:3.7.0-7,server=node0:8443
+instructions.md:783	anydbver deploy pmm:2.42.0,docker-image,port=12443 node1 ps:latest pmm-client:2.42.0-6,server=node0
+instructions.md:787	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+instructions.md:813	anydbver deploy node0 coroot node1 psmdb:latest,replica-set=rs0 coroot-client:server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0 node3 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0
+instructions.md:819	anydbver deploy node0 coroot:port=9080 node1 psmdb:8.0 coroot-client:server=node0
+instructions.md:830	anydbver deploy node0 coroot:port=9080 node1 ppg:17 coroot-client:server=node0 node2 ppg:17,master=node1 coroot-client:server=node0
+instructions.md:835	anydbver deploy node0 coroot node1 pg:16 coroot-client:server=node0
+instructions.md:847	anydbver deploy node0 coroot:port=9080 node1 ps:latest coroot-client:server=node0
+instructions.md:851	anydbver deploy node0 coroot node1 pxc:8.0 coroot-client:server=node0 node2 pxc:8.0,master=node1 coroot-client:server=node0 node3 pxc:8.0,master=node1 coroot-client:server=node0
+instructions.md:860	anydbver deploy node0 coroot node1 valkey:latest,docker-image coroot-client:server=node0
+instructions.md:869	anydbver deploy node0 coroot:port=9080 node1 mysql:latest,docker-image coroot-client:server=node0 node2 postgresql:16,docker-image coroot-client:server=node0
+instructions.md:878	anydbver deploy node0 coroot:port=9080 node1 ppg:17 coroot-client:server=node0 node2 ps:latest coroot-client:server=node0 node3 valkey:latest,docker-image coroot-client:server=node0
+instructions.md:884	anydbver deploy node0 pmm:3.7.0,docker-image,port=12443 node1 coroot:port=9080 node2 ps:latest pmm-client:3.7.0-7,server=node0:8443 coroot-client:server=node1
+instructions.md:894	anydbver deploy --keep node0 coroot:port=9080 node1 ppg:17 coroot-client:server=node0 node2 valkey:latest,docker-image coroot-client:server=node0
+instructions.md:914	anydbver deploy node0 coroot node1 ps:latest coroot-client:server=node0,user=monitor,password=secret
+instructions.md:951	anydbver deploy k3d k8s-pxc:1.17.0
+instructions.md:954	anydbver deploy k8s-minio k8s-pxc:1.17.0
+instructions.md:957	anydbver deploy k3d k8s-ps:0.10.0
+instructions.md:960	anydbver deploy k3d cert-manager:1.14.2 k8s-pg:2.7.0
+instructions.md:963	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-pg:2.7.0 k8s-pg:2.7.0,namespace=pgo1,standby
+instructions.md:968	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-pg:2.7.0,cluster-name=db1,helm
+instructions.md:973	anydbver deploy k8s-pg:2.7.0,db-version=16
+instructions.md:978	anydbver deploy k3d k8s-pg:2.8.2,db-version=15
+instructions.md:979	anydbver deploy k3d k8s-pg:2.8.2,db-version=15.15-2
+instructions.md:982	anydbver deploy k3d k8s-cnpg:1.30.0
+instructions.md:985	anydbver deploy k3d k8s-cnpg:1.30.0,replicas=1,db-version=17,storage=5Gi
+instructions.md:988	anydbver deploy k3d k8s-cnpg:1.30.0 k8s-cnpg:1.30.0,cluster-name=db1,namespace=pg1
+instructions.md:991	anydbver deploy k3d k8s-crunchy:5.8.8
+instructions.md:994	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,db-version=17,storage=5Gi
+instructions.md:997	anydbver deploy k3d k8s-crunchy:6.0.2,cluster-name=db1,namespace=pg1
+instructions.md:1000	anydbver deploy k3d k8s-minio:latest,certs=self-signed cert-manager k8s-crunchy:5.8.8,replicas=1
+instructions.md:1003	anydbver deploy k3d k8s-crunchy:5.8.8,replicas=1,expose,s3=https://KEY:SECRET@s3.eu-west-1.amazonaws.com/my-backups,region=eu-west-1
+instructions.md:1006	anydbver deploy k3d:v1.25.16-k3s4 cert-manager:1.14.2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1
+instructions.md:1012	anydbver deploy k3d:latest,ingress=443,ingress-type=nginxinc,nodes=3,host-alias="172.17.0.1:r1.percona.local|r2.percona.local|r3.percona.local" cert-manager k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db1 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db2 k8s-psmdb:1.20.1,replicas=1,shards=0,namespace=db3
+instructions.md:1096	anydbver deploy k3d k8s-pmm-ha:1.4.1
+instructions.md:1099	anydbver deploy k3d k8s-pmm-ha:1.4.1,size=small,password=mysecret
+instructions.md:1102	anydbver deploy k3d:nodes=3 k8s-pmm-ha:1.4.1,size=full
+instructions.md:1105	anydbver deploy k3d k8s-pmm-ha:1.4.1,size=small,values=/path/to/extra.yaml
+instructions.md:1125	anydbver deploy ldap node1 ldap-master:default psmdb:8.0
+instructions.md:1128	anydbver deploy node0 os:jammy kerberos node1 os:el8 psmdb:latest,kerberos-server=node0
+instructions.md:1141	anydbver deploy nfs node1 pg nfs-client:server=node0
+instructions.md:1144	anydbver deploy nfs node1 pg nfs-client:server=node0,mount=/data/shared
+instructions.md:1147	anydbver deploy nfs node1 pg patroni pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node2 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0 node3 pg:master=node1 patroni:master=node1 pgbackrest:repo=/mnt/nfs/pgbackrest nfs-client:server=node0
+instructions.md:1163	anydbver deploy ps:8.4 node1 sysbench:latest,mysql=node0
+instructions.md:1166	anydbver deploy node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0 node3 ps:8.4 sysbench:latest,mysql=node2,port=6446,oltprw
+instructions.md:1183	anydbver deploy valkey:unstable,docker-image node1 valkey:unstable,docker-image,master=node0 node2 valkey:unstable,docker-image,master=node0
+instructions.md:1188	anydbver deploy pmm:docker-image=perconalab/pmm-server:dev-latest,port=12443 node1 mysql:latest,docker-image node2 pmm-client:docker-image=perconalab/pmm-client:dev-latest,server=node0,mysql=node1
+instructions.md:1241	anydbver deploy node0 ps
+instructions.md:1242	anydbver deploy --keep node1 ps:master=node0
+instructions.md:1251	anydbver --namespace=ns1 deploy ps:8.0
+instructions.md:1252	anydbver --namespace=ns2 deploy pg:18
+instructions.md:1364	anydbver deploy ppg:17 patroni:cluster=c1 node1 ppg:17,master=node0 patroni:master=node0,cluster=c1 node2 ppg:17,master=node0 patroni:master=node0,cluster=c1
