@@ -82,7 +82,10 @@ func proxysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	configure := StepID(n.Name, c.Keyword, "configure")
 	src := c.Get("master")
 	user, pass := c.Get("user"), c.Get("password")
-	start := `systemctl enable --now proxysql >/dev/null 2>&1 || { journalctl -u proxysql --no-pager | tail -15; exit 1; }
+	// enable fails on Debian 12: the unit's Alias=proxysql is refused by
+	// systemd 252, and the package's preset already enabled it.
+	start := `systemctl enable proxysql >/dev/null 2>&1 || true
+systemctl start proxysql || { journalctl -u proxysql --no-pager | tail -15; exit 1; }
 for i in $(seq 1 300); do ` + proxysqlAdmin + ` -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.1; done
 `
 	if src == "" {
