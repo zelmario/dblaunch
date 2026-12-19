@@ -30,4 +30,4 @@ Direction decided by the maintainer on 2026-12-18. It replaces the "drop-in, byt
 
 ## Current phase
 
-Phase 0 is done. Next is Phase 1 once the open decisions in `docs/ANALYSIS.md` section 7 are answered.
+Phase 1: CLI with anydbver's syntax, DSL parser, validation, `plan`, `--json`, the version catalogue generator and the host commands. Decisions are in `docs/ANALYSIS.md` section 7.

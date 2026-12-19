@@ -1,0 +1,93 @@
+package plan
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestBuildExitCodes(t *testing.T) {
+	cases := []struct {
+		args string
+		fast bool
+		code int
+		msg  string // substring of the error
+	}{
+		{"ps:8.4 node1 ps:8.4,master=node0", false, CodeOK, ""},
+		{"pg node1 pg,master=node0,wal=logical", false, CodeOK, ""}, // comma form keeps options
+		{"bar", false, CodeUnknownKeyword, `Did you mean "barman"`},
+		{"ps:8.4,mastr=node0 node1 ps", false, CodeUnknownOption, `Did you mean "master"`},
+		{"node01 ps", false, CodeUnknownKeyword, "not a node name"},
+		{"node1x ps", false, CodeUnknownKeyword, "not a node name"},
+		{"ps node1 ps,master=node3", false, CodeUnknownOption, "not in this deploy"},
+		{"ps,master=node0", false, CodeUnknownOption, "points at the node itself"},
+		{"pg:docker-image pgbackrest", false, CodeImageMixed, "cannot share a node"},
+		{"pxc,docker-image", false, CodeUnknownOption, "has no image-based deploy"},
+		{"pxc", true, CodeUnknownOption, "has no image-based deploy"},
+		{"os:el11 ps", false, CodeUnknownVersion, "unknown OS"},
+		{"provider:lxd ps", false, CodeUnknownOption, "unknown provider"},
+		{"haproxy-pg:node1,node5 node1 pg", false, CodeUnknownOption, "node5"},
+		{"default ps node1 ps,master=default", false, CodeOK, ""},
+		{"k3d ps", false, CodeUnknownOption, "Kubernetes keywords"},
+		{"valkey:unstable,docker-image", false, CodeOK, ""},
+		{"psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,primary=node0", false, CodeOK, ""},
+	}
+	for _, c := range cases {
+		_, errs := Build(strings.Fields(c.args), Options{Fast: c.fast})
+		if got := errs.ExitCode(); got != c.code {
+			t.Errorf("%q: exit %d, want %d\n%v", c.args, got, c.code, errs)
+			continue
+		}
+		if c.msg != "" && !strings.Contains(errs.Error(), c.msg) {
+			t.Errorf("%q: error %q does not contain %q", c.args, errs.Error(), c.msg)
+		}
+	}
+}
+
+func TestBuildPlan(t *testing.T) {
+	p, errs := Build(strings.Fields(
+		"minio:docker-image node1 os:el9 psmdb:8.0,replica-set=rs0 pbm:s3=node0/backup "+
+			"node2 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:s3=node0/backup "+
+			"node3 pgbouncer:node1,node2 node4 mongos-shard:rs0/node1,node2"), Options{})
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	if len(p.Nodes) != 5 {
+		t.Fatalf("nodes = %d", len(p.Nodes))
+	}
+	if n := p.Nodes[0]; n.Provider != ProviderImage || n.OS != "" {
+		t.Errorf("node0 = %+v", n)
+	}
+	n1 := p.Nodes[1]
+	if n1.OS != "el9" || n1.Provider != ProviderOS {
+		t.Errorf("node1 = %+v", n1)
+	}
+	psmdb := n1.Components[0]
+	if psmdb.Keyword != "percona-server-mongodb" || psmdb.Typed != "psmdb" || psmdb.Spec != "8.0" {
+		t.Errorf("psmdb = %+v", psmdb)
+	}
+	if psmdb.Options["user"] != "dba" || psmdb.Options["password"] != "secret" {
+		t.Errorf("psmdb defaults = %v", psmdb.Options)
+	}
+	pbm := n1.Components[1]
+	if len(pbm.Refs) != 1 || pbm.Refs[0].Node != "node0" || pbm.Refs[0].Extra != "backup" {
+		t.Errorf("pbm refs = %+v", pbm.Refs)
+	}
+	if r := p.Nodes[2].Components[0].Refs; len(r) != 1 || r[0].Option != "master" || r[0].Node != "node1" {
+		t.Errorf("node2 master ref = %+v", r)
+	}
+	if nl := p.Nodes[3].Components[0].Nodes; strings.Join(nl, ",") != "node1,node2" {
+		t.Errorf("pgbouncer nodes = %v", nl)
+	}
+	if r := p.Nodes[4].Components[0].Refs; len(r) != 2 || r[0].Extra != "rs0" {
+		t.Errorf("mongos refs = %+v", r)
+	}
+}
+
+func TestClosestIsDeterministic(t *testing.T) {
+	first := closest("bar", []string{"pxc", "pg", "pmm", "barman", "k3d", "os"})
+	for i := 0; i < 50; i++ {
+		if got := closest("bar", []string{"os", "k3d", "barman", "pmm", "pg", "pxc"}); got != first {
+			t.Fatalf("closest changed: %q then %q", first, got)
+		}
+	}
+}

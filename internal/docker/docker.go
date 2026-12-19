@@ -1,0 +1,172 @@
+// Package docker is a thin wrapper over the docker CLI, and the place
+// where dbLaunch names and labels the objects it creates.
+package docker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Labels on every object dbLaunch creates.
+const (
+	LabelUser      = "dblaunch.user"
+	LabelNamespace = "dblaunch.namespace"
+	LabelNode      = "dblaunch.node"
+	LabelProvider  = "dblaunch.provider"
+	LabelOS        = "dblaunch.os"
+)
+
+// DefaultNamespace is used when -n is not given.
+const DefaultNamespace = "default"
+
+var unsafe = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
+
+func clean(s string) string { return strings.ToLower(unsafe.ReplaceAllString(s, "-")) }
+
+// Scope is one user's namespace on this host.
+type Scope struct {
+	User      string
+	Namespace string
+}
+
+// NewScope returns the scope for a namespace (empty means the default).
+func NewScope(user, namespace string) Scope {
+	if namespace == "" {
+		namespace = DefaultNamespace
+	}
+	return Scope{User: clean(user), Namespace: clean(namespace)}
+}
+
+// Network is the namespace network name.
+func (s Scope) Network() string { return "dbl-" + s.User + "-" + s.Namespace }
+
+// Container is the container name of a node.
+func (s Scope) Container(node string) string {
+	return "dbl-" + s.User + "-" + s.Namespace + "-" + clean(node)
+}
+
+// Labels returns the labels of a node container.
+func (s Scope) Labels(node, provider, osName string) map[string]string {
+	l := map[string]string{LabelUser: s.User, LabelNamespace: s.Namespace}
+	if node != "" {
+		l[LabelNode] = node
+	}
+	if provider != "" {
+		l[LabelProvider] = provider
+	}
+	if osName != "" {
+		l[LabelOS] = osName
+	}
+	return l
+}
+
+// ErrNotUsable means the docker CLI is missing or this user cannot use it.
+var ErrNotUsable = errors.New("docker is not usable by this user")
+
+// Run runs docker with args and returns its stdout.
+func Run(ctx context.Context, args ...string) (string, error) {
+	var out, errb bytes.Buffer
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if strings.Contains(msg, "permission denied") || errors.Is(err, exec.ErrNotFound) {
+			return "", fmt.Errorf("%w: %s", ErrNotUsable, msg)
+		}
+		return out.String(), fmt.Errorf("docker %s: %s", strings.Join(args, " "), msg)
+	}
+	return out.String(), nil
+}
+
+// Interactive runs docker attached to this terminal and returns its exit code.
+func Interactive(args ...string) (int, error) {
+	cmd := exec.Command("docker", args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
+// Container is one dbLaunch container as listed by docker.
+type Container struct {
+	Name      string `json:"container"`
+	Namespace string `json:"namespace"`
+	Node      string `json:"node"`
+	Provider  string `json:"provider,omitempty"`
+	OS        string `json:"os,omitempty"`
+	State     string `json:"state"`
+	IP        string `json:"ip,omitempty"`
+}
+
+// List returns this user's containers, in one namespace or all ("").
+func List(ctx context.Context, user, namespace string) ([]Container, error) {
+	args := []string{"ps", "-a", "--filter", "label=" + LabelUser + "=" + clean(user)}
+	if namespace != "" {
+		args = append(args, "--filter", "label="+LabelNamespace+"="+clean(namespace))
+	}
+	args = append(args, "--format", `{{.Names}}|{{.Label "`+LabelNamespace+`"}}|{{.Label "`+LabelNode+
+		`"}}|{{.Label "`+LabelProvider+`"}}|{{.Label "`+LabelOS+`"}}|{{.State}}`)
+	out, err := Run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var cs []Container
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Split(line, "|")
+		if len(f) != 6 {
+			continue
+		}
+		cs = append(cs, Container{Name: f[0], Namespace: f[1], Node: f[2], Provider: f[3], OS: f[4], State: f[5]})
+	}
+	sort.Slice(cs, func(i, j int) bool {
+		if cs[i].Namespace != cs[j].Namespace {
+			return cs[i].Namespace < cs[j].Namespace
+		}
+		return nodeLess(cs[i].Node, cs[j].Node)
+	})
+	return cs, nil
+}
+
+func nodeLess(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
+}
+
+// Destroy removes every container and the network of a namespace.
+func Destroy(ctx context.Context, s Scope) error {
+	out, err := Run(ctx, "ps", "-aq", "--filter", "label="+LabelUser+"="+s.User,
+		"--filter", "label="+LabelNamespace+"="+s.Namespace)
+	if err != nil {
+		return err
+	}
+	if ids := strings.Fields(out); len(ids) > 0 {
+		if _, err := Run(ctx, append([]string{"rm", "-f", "-v"}, ids...)...); err != nil {
+			return err
+		}
+	}
+	nets, err := Run(ctx, "network", "ls", "-q", "--filter", "name=^"+s.Network()+"$")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(nets) != "" {
+		if _, err := Run(ctx, "network", "rm", s.Network()); err != nil {
+			return err
+		}
+	}
+	return nil
+}

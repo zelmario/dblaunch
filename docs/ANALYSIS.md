@@ -170,18 +170,18 @@ A first deploy still pays the package download once, in parallel across nodes. P
 
 Settled by the 2026-12-18 direction: dbLaunch builds its own base images, uses `dblaunch` in all output, has its own config, cache and secret paths, its own version catalogue, its own tests and output formats, does not port the 70 features anydbver cannot reach, and ships a new agent skill.
 
-Still open:
+Decided on 2026-12-18, all as recommended:
 
-| # | Question | Recommendation |
-|---|---|---|
-| D2 | Package freshness. Cached image layers freeze dependency versions at build time. | Rebuild a layer when its catalogue entry changes, after 7 days, or with `--refresh`. |
-| D3 | Version catalogue. Building it from vendor repository metadata is new work, but it is the only option with nothing from anydbver. | A generator in this repo, run in CI, publishing a versioned catalogue file that `dblaunch update` downloads. |
-| D8 | Kubernetes operators are about 2,800 lines of behaviour in anydbver. | Phase 4, unless you need k8s earlier. |
-| D9 | `--fast` with a keyword that has no image (Patroni, repmgr, barman, Kerberos, NFS, mydb). | Exit 8 before creating anything, naming the keyword. |
-| D11 | Live measurements of anydbver for the baseline timings, and to confirm about 15 findings made by reading code. | Run anydbver in a dedicated namespace (`-n dblp0`), never the default one, never `anydbver test` (it ignores `-n`). |
-| D12 | sshd on OS nodes. dbLaunch does not need it. Users may expect `ssh` between nodes for their own tests. | Keep sshd running, with a per-namespace key. |
-| D13 | Prebuilt images in a registry, so a first deploy skips the package install too. | Later, after Phase 3, if there is a registry to publish to. |
-| D14 | Environment variables. anydbver's `ANYDBVER_*` switches control its caches, which dbLaunch does not have. | Ignore them, and use `DBLAUNCH_*` names for dbLaunch's own switches. |
+| # | Decision |
+|---|---|
+| D2 | Cached layers are rebuilt when their catalogue entry changes, after 7 days, or with `--refresh`. |
+| D3 | A catalogue generator in this repo reads vendor repository metadata, runs in CI and publishes a versioned file that `dblaunch update` downloads. |
+| D8 | Kubernetes operators land in Phase 4. |
+| D9 | `--fast` with a keyword that has no image exits 8 before creating anything, naming the keyword. |
+| D11 | anydbver baselines are measured in the dedicated namespace `dblp0`, never the default one, never with `anydbver test`. |
+| D12 | OS nodes keep sshd running, with a per-namespace key. |
+| D13 | Prebuilt images in a registry come later, after Phase 3. |
+| D14 | `ANYDBVER_*` variables are ignored. dbLaunch's own switches are named `DBLAUNCH_*`. |
 
 ## 8. Risks
 

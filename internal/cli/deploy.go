@@ -1,0 +1,171 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/zelmario/dblaunch/internal/keywords"
+	"github.com/zelmario/dblaunch/internal/plan"
+)
+
+func buildPlan(g *globals, args []string, keep, fast bool) (*plan.Plan, error) {
+	if g.provider == "docker-image" {
+		fast = true
+	}
+	p, errs := plan.Build(args, plan.Options{
+		Namespace: g.scope().Namespace, Fast: fast, Arch: g.arch(), Keep: keep,
+	})
+	if errs != nil {
+		if g.json {
+			_ = g.printJSON(errs)
+			return nil, &ExitError{Code: errs.ExitCode(), Err: fmt.Errorf("")}
+		}
+		return nil, &ExitError{Code: errs.ExitCode(), Err: errs}
+	}
+	return p, nil
+}
+
+func deployCmd(g *globals) *cobra.Command {
+	var keep, fast bool
+	c := &cobra.Command{
+		Use:   "deploy [node0 keywords] [nodeN keywords]...",
+		Short: "Deploy an environment (run 'deploy help' for the syntax)",
+		Long: `Deploy nodes and wire them together. Without --keep, the namespace is
+destroyed first. Examples:
+
+  dblaunch deploy ps:8.4 node1 ps:8.4,master=node0
+  dblaunch deploy os:el9 psmdb:8.0,replica-set=rs0 node1 os:el9 psmdb:8.0,replica-set=rs0,master=node0
+  dblaunch deploy --fast pg:17 node1 pg:17,master=node0
+
+Run 'dblaunch deploy help keywords' for every keyword, and
+'dblaunch deploy help <keyword>' for its options.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && args[0] == "help" {
+				return deployHelp(g, args[1:])
+			}
+			if _, err := buildPlan(g, args, keep, fast); err != nil {
+				return err
+			}
+			return notYet("deploy")
+		},
+	}
+	c.Flags().BoolVar(&keep, "keep", false, "keep the existing namespace and add or update nodes")
+	c.Flags().BoolVar(&fast, "fast", false, "deploy every node from vendor images, no OS install")
+	return c
+}
+
+func planCmd(g *globals) *cobra.Command {
+	var keep, fast bool
+	c := &cobra.Command{
+		Use:   "plan [deploy arguments]",
+		Short: "Show what a deploy would create, without creating anything",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			p, err := buildPlan(g, args, keep, fast)
+			if err != nil {
+				return err
+			}
+			if g.json {
+				return g.printJSON(p)
+			}
+			printPlan(g, p)
+			return nil
+		},
+	}
+	c.Flags().BoolVar(&keep, "keep", false, "plan against the existing namespace")
+	c.Flags().BoolVar(&fast, "fast", false, "deploy every node from vendor images")
+	return c
+}
+
+func printPlan(g *globals, p *plan.Plan) {
+	w := g.stdout
+	fmt.Fprintf(w, "namespace %s\n", p.Namespace)
+	for _, n := range p.Nodes {
+		where := n.Provider
+		if n.OS != "" {
+			where += " " + n.OS
+		}
+		fmt.Fprintf(w, "%s (%s)\n", n.Name, where)
+		for _, c := range n.Components {
+			ver := c.Spec
+			if c.Release != nil {
+				ver = c.Release.Version
+			}
+			if ver == "" {
+				ver = "default"
+			}
+			line := "  " + c.Keyword + " " + ver
+			if len(c.Nodes) > 0 {
+				line += " nodes=" + strings.Join(c.Nodes, ",")
+			}
+			for _, r := range c.Refs {
+				if r.Option != c.Keyword {
+					line += " " + r.Option + "->" + r.Node
+				}
+			}
+			fmt.Fprintln(w, line)
+		}
+	}
+}
+
+func deployHelp(g *globals, args []string) error {
+	w := g.stdout
+	switch {
+	case len(args) == 0:
+		fmt.Fprint(w, `Deploy syntax:
+
+  dblaunch deploy [node0 keywords] node1 [keywords] node2 [keywords]...
+
+Each keyword is written keyword[:version][,option=value][,flag]. Tokens before
+the first nodeN belong to node0. Options that name another node (master=node0,
+s3=node0/bucket, server=node0:8443) wire the nodes together.
+
+  dblaunch deploy help keywords     list every keyword and alias
+  dblaunch deploy help <keyword>    options and defaults of a keyword
+  dblaunch plan <deploy arguments>  show what a deploy would create
+`)
+	case args[0] == "keywords":
+		if g.json {
+			return g.printJSON(keywords.All())
+		}
+		for _, k := range keywords.All() {
+			line := k.Name
+			if len(k.Aliases) > 0 {
+				line += " (" + strings.Join(k.Aliases, ", ") + ")"
+			}
+			fmt.Fprintln(w, line)
+		}
+	default:
+		k, ok := keywords.Lookup(args[0])
+		if !ok {
+			return exitf(plan.CodeUnknownKeyword, "unknown keyword %q, run 'dblaunch deploy help keywords'", args[0])
+		}
+		if g.json {
+			return g.printJSON(k)
+		}
+		fmt.Fprintf(w, "%s", k.Name)
+		if len(k.Aliases) > 0 {
+			fmt.Fprintf(w, " (aliases: %s)", strings.Join(k.Aliases, ", "))
+		}
+		fmt.Fprintln(w)
+		printOpts := func(title string, opts []keywords.Option) {
+			if len(opts) == 0 {
+				return
+			}
+			fmt.Fprintln(w, title)
+			for _, o := range opts {
+				line := "  " + o.Name
+				if o.Default != "" {
+					line += " (default " + o.Default + ")"
+				}
+				fmt.Fprintln(w, line)
+			}
+		}
+		printOpts("options:", k.Options)
+		if k.Image {
+			printOpts("options with docker-image or --fast:", k.ImageOptions)
+		}
+	}
+	return nil
+}

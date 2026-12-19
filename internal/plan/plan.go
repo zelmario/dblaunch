@@ -1,0 +1,362 @@
+// Package plan turns parsed deploy arguments into a typed, validated
+// deployment plan. Everything that can be checked without touching Docker
+// is checked here, before anything is destroyed or created.
+package plan
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/zelmario/dblaunch/internal/catalog"
+	"github.com/zelmario/dblaunch/internal/dsl"
+	"github.com/zelmario/dblaunch/internal/keywords"
+)
+
+// Provider of a node.
+const (
+	ProviderOS    = "os"    // real OS container with systemd
+	ProviderImage = "image" // vendor image (docker-image, --fast)
+	ProviderK8s   = "k8s"   // k3d cluster
+)
+
+// Plan is a validated deployment.
+type Plan struct {
+	Namespace string  `json:"namespace"`
+	Fast      bool    `json:"fast,omitempty"`
+	Nodes     []*Node `json:"nodes"`
+}
+
+// Node is one container (or one k3d cluster).
+type Node struct {
+	Name       string       `json:"name"`
+	Index      int          `json:"index"`
+	OS         string       `json:"os,omitempty"`
+	Provider   string       `json:"provider"`
+	Expose     []string     `json:"expose,omitempty"`
+	Components []*Component `json:"components"`
+}
+
+// Component is one keyword deployed on a node.
+type Component struct {
+	Keyword string            `json:"keyword"`
+	Typed   string            `json:"typed,omitempty"` // alias as typed, when different
+	Spec    string            `json:"version_spec,omitempty"`
+	Release *catalog.Release  `json:"release,omitempty"`
+	Image   string            `json:"image,omitempty"` // docker-image=<image[:tag]> when given
+	Options map[string]string `json:"options,omitempty"`
+	Nodes   []string          `json:"nodes,omitempty"` // node-list keywords
+	Refs    []Ref             `json:"refs,omitempty"`
+}
+
+// Ref is an edge from a component option to another node.
+type Ref struct {
+	Option string `json:"option"`
+	Node   string `json:"node"`
+	Extra  string `json:"extra,omitempty"` // bucket for s3=nodeN/bucket, port for server=nodeN:port
+}
+
+// Resolver finds the release for a product version on an OS and arch.
+type Resolver interface {
+	Resolve(keyword, spec, os, arch string) (*catalog.Release, error)
+}
+
+// Options control plan building.
+type Options struct {
+	Namespace string
+	Fast      bool
+	Arch      string   // x86_64 or aarch64
+	Catalog   Resolver // nil skips version resolution
+	// Keep is set for deploy --keep: references may point at nodes that
+	// already exist in the namespace.
+	Keep bool
+}
+
+// supportedOS maps accepted os: values to canonical names.
+var supportedOS = map[string]string{
+	"el7": "el7", "centos7": "el7",
+	"el8": "el8", "rocky8": "el8", "rockylinux8": "el8",
+	"el9": "el9", "rocky9": "el9", "rockylinux9": "el9",
+	"el10": "el10", "rocky10": "el10", "rockylinux10": "el10",
+	"focal": "focal", "20.04": "focal", "ubuntu-20.04": "focal", "ubuntu20.04": "focal",
+	"jammy": "jammy", "22.04": "jammy", "ubuntu-22.04": "jammy", "ubuntu22.04": "jammy",
+	"noble": "noble", "24.04": "noble", "ubuntu-24.04": "noble", "ubuntu24.04": "noble",
+	"bookworm": "bookworm", "debian-12": "bookworm", "debian12": "bookworm",
+	"sles15": "sles15",
+}
+
+// OSNames returns the canonical OS names, sorted.
+func OSNames() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, v := range supportedOS {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func resolveKeyword(s string) string {
+	if k, ok := keywords.Lookup(s); ok {
+		return k.Name
+	}
+	return s
+}
+
+func rawValue(s string) bool {
+	if s == "os" || s == "provider" {
+		return true
+	}
+	k, ok := keywords.Lookup(s)
+	return ok && k.NodeList
+}
+
+// Build parses and validates deploy arguments.
+func Build(args []string, o Options) (*Plan, *Errors) {
+	errs := &Errors{}
+	if o.Arch == "" {
+		o.Arch = "x86_64"
+	}
+	nodes, perrs := dsl.Parse(args, resolveKeyword, rawValue)
+	for _, e := range perrs {
+		errs.add(CodeUnknownKeyword, e.Error(), "")
+	}
+	p := &Plan{Namespace: o.Namespace, Fast: o.Fast}
+	defined := map[int]bool{}
+	for _, n := range nodes {
+		defined[n.Index] = true
+	}
+	for _, dn := range nodes {
+		p.Nodes = append(p.Nodes, buildNode(dn, o, defined, errs))
+	}
+	if errs.Empty() && o.Catalog != nil {
+		resolveVersions(p, o, errs)
+	}
+	if errs.Empty() {
+		return p, nil
+	}
+	return p, errs
+}
+
+func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node {
+	n := &Node{Name: dn.Name, Index: dn.Index, OS: keywords.DefaultOS, Provider: ProviderOS}
+	image, osNode, k8s := false, false, false
+	var osTyped string
+	for _, t := range dn.Tokens {
+		kw, ok := keywords.Lookup(t.Keyword)
+		if !ok {
+			errs.unknownKeyword(n.Name, t)
+			continue
+		}
+		switch kw.Kind {
+		case keywords.Meta:
+			switch kw.Name {
+			case "os":
+				osTyped = t.Rest
+				canon, ok := supportedOS[strings.ToLower(t.Rest)]
+				if !ok {
+					errs.add(CodeUnknownVersion, n.Name+": unknown OS \""+t.Rest+"\"",
+						"Supported: "+strings.Join(OSNames(), ", "))
+					continue
+				}
+				n.OS = canon
+			case "provider":
+				if t.Rest != "kubectl" {
+					errs.add(CodeUnknownOption, n.Name+": unknown provider \""+t.Rest+"\"", "The only provider value is kubectl.")
+					continue
+				}
+				k8s = true
+			}
+			continue
+		case keywords.K8s:
+			k8s = true
+		case keywords.ImageOnly:
+			image = true
+		default:
+			if kw.Name == "coroot-client" {
+				// An agent next to whatever runs on the node, image or OS.
+				break
+			}
+			if t.Has("docker-image") || o.Fast {
+				if !kw.Image {
+					errs.add(CodeUnknownOption, n.Name+": "+kw.Name+" has no image-based deploy",
+						"Drop docker-image (or --fast) to deploy it on a full OS node.")
+				}
+				image = true
+			} else {
+				osNode = true
+			}
+		}
+		c := buildComponent(n.Name, kw, t, image || kw.Kind == keywords.ImageOnly, defined, o.Keep, errs)
+		if e, ok := c.Options["expose"]; ok && e != "" && !image {
+			n.Expose = append(n.Expose, e)
+		}
+		n.Components = append(n.Components, c)
+	}
+	switch {
+	case k8s:
+		n.Provider, n.OS = ProviderK8s, ""
+		if image || osNode {
+			errs.add(CodeUnknownOption, n.Name+": Kubernetes keywords cannot share a node with other keywords",
+				"Put k3d and operators on their own node.")
+		}
+	case image:
+		n.Provider, n.OS = ProviderImage, ""
+		if osNode && !o.Fast {
+			errs.add(CodeImageMixed, n.Name+": docker-image keywords cannot share a node with OS keywords",
+				"Keep one docker-image keyword per node, or drop docker-image.")
+		}
+		if osTyped != "" {
+			errs.add(CodeImageMixed, n.Name+": os:"+osTyped+" does not apply to an image node", "Drop os: or docker-image.")
+		}
+	}
+	return n
+}
+
+func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, defined map[int]bool, keep bool, errs *Errors) *Component {
+	c := &Component{Keyword: kw.Name, Spec: t.Version, Options: map[string]string{}}
+	if t.Keyword != kw.Name {
+		c.Typed = t.Keyword
+	}
+	if kw.NodeList {
+		c.Nodes, c.Refs = parseNodeList(node, kw.Name, t.Rest, defined, keep, errs)
+		return c
+	}
+	if image && c.Spec == "" && len(t.Options) > 0 && !t.Options[0].HasValue {
+		// Image tags need not look like versions: valkey:unstable,docker-image.
+		if _, known := kw.Option(t.Options[0].Name, true); !known {
+			c.Spec = t.Options[0].Name
+			t.Options = t.Options[1:]
+		}
+	}
+	if dsl.IsNodeRef(t.Version) {
+		// ldap-master:node1 style handled by NodeList; here a node in the
+		// version slot is an error.
+		errs.add(CodeUnknownVersion, node+": "+t.Raw+": a node name is not a version", "")
+	}
+	for _, opt := range t.Options {
+		name := opt.Name
+		if a, ok := keywords.OptionAliases[name]; ok {
+			name = a
+		}
+		def, ok := kw.Option(name, image)
+		if !ok {
+			errs.unknownOption(node, kw, t, opt.Name, image)
+			continue
+		}
+		val := opt.Value
+		if !opt.HasValue || val == "" {
+			val = def.Default
+			if def.Kind == keywords.Flag && val == "" {
+				val = "true"
+			}
+		}
+		if name == "docker-image" {
+			c.Image = opt.Value
+			continue
+		}
+		c.Options[name] = val
+		if def.Kind == keywords.NodeRef || isNodeValued(name) {
+			if r, ok := parseRef(node, name, val, defined, keep, errs); ok {
+				c.Refs = append(c.Refs, r)
+			}
+		}
+	}
+	for _, def := range kw.Options {
+		if _, set := c.Options[def.Name]; !set && def.Default != "" && def.Kind != keywords.Flag &&
+			def.Name != "version" && def.Kind != keywords.NodeRef {
+			c.Options[def.Name] = def.Default
+		}
+	}
+	return c
+}
+
+// isNodeValued reports options whose value starts with a node reference
+// even though they also carry extra data (s3=node0/bucket, server=node0:8443).
+func isNodeValued(name string) bool {
+	switch name {
+	case "s3", "server", "mysql", "source":
+		return true
+	}
+	return false
+}
+
+func parseRef(node, opt, val string, defined map[int]bool, keep bool, errs *Errors) (Ref, bool) {
+	target, extra := val, ""
+	if i := strings.IndexAny(val, "/:"); i >= 0 {
+		target, extra = val[:i], val[i+1:]
+	}
+	idx, ok := dsl.NodeIndex(target)
+	if !ok {
+		if opt == "s3" || opt == "server" {
+			return Ref{}, false // an external URL or host
+		}
+		errs.add(CodeUnknownOption, node+": "+opt+"="+val+" is not a node", "Use node0, node1, ... or default.")
+		return Ref{}, false
+	}
+	if !defined[idx] && !keep {
+		errs.add(CodeUnknownOption, node+": "+opt+"="+val+" refers to "+dsl.NodeName(idx)+", which is not in this deploy", "")
+		return Ref{}, false
+	}
+	if dsl.NodeName(idx) == node && opt == "master" {
+		errs.add(CodeUnknownOption, node+": master="+val+" points at the node itself", "")
+		return Ref{}, false
+	}
+	return Ref{Option: opt, Node: dsl.NodeName(idx), Extra: extra}, true
+}
+
+// parseNodeList reads node lists such as "node1,node2", "rs0/node1,node2"
+// and "rs0/node0,node1,rs1/node3,node4".
+func parseNodeList(node, kw, rest string, defined map[int]bool, keep bool, errs *Errors) ([]string, []Ref) {
+	if rest == "" {
+		errs.add(CodeUnknownOption, node+": "+kw+" needs a node list, for example "+kw+":node1,node2", "")
+		return nil, nil
+	}
+	var nodes []string
+	var refs []Ref
+	for _, part := range strings.Split(rest, ",") {
+		set := ""
+		if i := strings.IndexByte(part, '/'); i >= 0 {
+			set, part = part[:i], part[i+1:]
+		}
+		idx, ok := dsl.NodeIndex(part)
+		if !ok {
+			errs.add(CodeUnknownOption, node+": "+kw+": "+part+" is not a node", "Use node0, node1, ...")
+			continue
+		}
+		if !defined[idx] && !keep {
+			errs.add(CodeUnknownOption, node+": "+kw+" refers to "+dsl.NodeName(idx)+", which is not in this deploy", "")
+			continue
+		}
+		name := dsl.NodeName(idx)
+		nodes = append(nodes, name)
+		refs = append(refs, Ref{Option: kw, Node: name, Extra: set})
+	}
+	return nodes, refs
+}
+
+func resolveVersions(p *Plan, o Options, errs *Errors) {
+	for _, n := range p.Nodes {
+		if n.Provider != ProviderOS {
+			continue
+		}
+		for _, c := range n.Components {
+			kw, _ := keywords.Lookup(c.Keyword)
+			if !kw.Product {
+				continue
+			}
+			spec := c.Spec
+			if spec == "latest" {
+				spec = ""
+			}
+			r, err := o.Catalog.Resolve(c.Keyword, spec, n.OS, o.Arch)
+			if err != nil {
+				errs.add(CodeUnknownVersion, n.Name+": "+err.Error(), "")
+				continue
+			}
+			c.Release = r
+		}
+	}
+}
