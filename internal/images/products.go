@@ -55,6 +55,22 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 		names = append(names, n)
 	}
 	sort.Strings(names)
+	// One entry per repository: apt refuses the same source listed twice
+	// with different keyrings (ppg-17 for ppg and again for Patroni).
+	byURL := map[string]string{}
+	kept := names[:0]
+	for _, n := range names {
+		r := repos[n]
+		k := r.Kind + "|" + strings.TrimSuffix(r.BaseURL, "/") + "|" + r.Suite + "|" + r.Comps
+		if first, ok := byURL[k]; ok {
+			optional[first] = optional[first] && optional[n]
+			delete(repos, n)
+			continue
+		}
+		byURL[k] = n
+		kept = append(kept, n)
+	}
+	names = kept
 	modules := map[string]bool{}
 	for _, n := range names {
 		r := repos[n]
