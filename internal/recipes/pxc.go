@@ -353,7 +353,7 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 done
 `)
 		b.WriteString("if [ ! -f /root/.my.cnf ]; then\nmysql --no-defaults -uroot <<'DBLAUNCH_SQL'\n")
-		fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED BY %s;\n", sqlString(pass))
+		fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED WITH %s BY %s;\n", rootAuthPlugin(mysqlVersion(c)), sqlString(pass))
 		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY %s;\n", sqlString(pass))
 		b.WriteString("GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;\n")
 		b.WriteString(mysqlUserSQL(c.Get("user"), pass, false))

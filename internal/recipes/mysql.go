@@ -226,7 +226,7 @@ if [ ! -f /root/.my.cnf ]; then
 mysql --no-defaults -uroot <<'DBLAUNCH_SQL'
 SET sql_log_bin=0;
 `)
-	fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED BY %s;\n", sqlString(pass))
+	fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED WITH %s BY %s;\n", rootAuthPlugin(mysqlVersion(c)), sqlString(pass))
 	fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY %s;\n", sqlString(pass))
 	b.WriteString("GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;\n")
 	b.WriteString(mysqlUserSQL(c.Get("user"), pass, false))
@@ -234,6 +234,16 @@ SET sql_log_bin=0;
 	fmt.Fprintf(&b, "printf '[client]\\nuser=root\\npassword=%%s\\n' %s > /root/.my.cnf\n", shellQuote(`"`+pass+`"`))
 	b.WriteString("chmod 600 /root/.my.cnf\nfi\n")
 	return b.String()
+}
+
+// rootAuthPlugin names root's password plugin. Debian and Ubuntu packages
+// create root@localhost with auth_socket, which ignores the password, so
+// clients running as another OS user (pmm-agent) cannot log in as root.
+func rootAuthPlugin(v string) string {
+	if atLeast(v, "8.0") {
+		return "caching_sha2_password"
+	}
+	return "mysql_native_password"
 }
 
 // mysqlUserSQL creates user= when it is not root, with root's privileges:
