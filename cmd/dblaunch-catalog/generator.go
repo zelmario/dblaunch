@@ -18,12 +18,19 @@ type generator struct {
 	curated map[string]map[string]string
 	verbose bool
 
-	mu      sync.Mutex
-	indexes map[string]*indexCall
+	mu       sync.Mutex
+	indexes  map[string]*indexCall
+	listings map[string]*listingCall
 
 	mariadbOnce sync.Once
 	mariadbVers []string
 	mariadbErr  error
+}
+
+type listingCall struct {
+	done chan struct{}
+	dirs map[string]bool
+	err  error
 }
 
 type indexCall struct {
@@ -33,7 +40,7 @@ type indexCall struct {
 }
 
 func newGenerator(f *fetcher, curated map[string]map[string]string, verbose bool) *generator {
-	return &generator{f: f, curated: curated, verbose: verbose, indexes: map[string]*indexCall{}}
+	return &generator{f: f, curated: curated, verbose: verbose, indexes: map[string]*indexCall{}, listings: map[string]*listingCall{}}
 }
 
 func (g *generator) logf(format string, args ...any) {
@@ -138,8 +145,12 @@ func (g *generator) debIndex(urls []string) (index, error) {
 
 var mariadbDirRe = regexp.MustCompile(`href="mariadb-(\d+\.\d+\.\d+)/"`)
 
-// mariadbVersions lists the MariaDB versions in archive.mariadb.org whose
-// series is curated and not eol.
+// mariadbMinSeries is the oldest MariaDB series scanned: the oldest one
+// anydbver offers (10.1 on el7).
+const mariadbMinSeries = "10.1"
+
+// mariadbVersions lists the MariaDB versions in archive.mariadb.org from
+// mariadbMinSeries on, whatever their support status.
 func (g *generator) mariadbVersions() ([]string, error) {
 	g.mariadbOnce.Do(func() {
 		b, err := g.f.get("https://archive.mariadb.org/")
@@ -147,11 +158,10 @@ func (g *generator) mariadbVersions() ([]string, error) {
 			g.mariadbErr = fmt.Errorf("archive.mariadb.org index: %w", err)
 			return
 		}
-		cur := g.curated["mariadb"]
 		seen := map[string]bool{}
 		for _, m := range mariadbDirRe.FindAllStringSubmatch(string(b), -1) {
 			v := m[1]
-			if st, ok := cur[seriesN(2)(v)]; ok && st != catalog.StatusEOL && !seen[v] {
+			if catalog.CompareVersions(seriesN(2)(v), mariadbMinSeries) >= 0 && !seen[v] {
 				seen[v] = true
 				g.mariadbVers = append(g.mariadbVers, v)
 			}
@@ -161,6 +171,50 @@ func (g *generator) mariadbVersions() ([]string, error) {
 		})
 	})
 	return g.mariadbVers, g.mariadbErr
+}
+
+var dirRe = regexp.MustCompile(`href="([^"/?#]+)/"`)
+
+// parseDirListing returns the subdirectory names of an HTML directory
+// listing.
+func parseDirListing(b []byte) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range dirRe.FindAllSubmatch(b, -1) {
+		if n := string(m[1]); n != ".." && n != "." {
+			out[n] = true
+		}
+	}
+	return out
+}
+
+// listed reports whether the directory listing at dirURL has the
+// subdirectory name. A missing listing means no; a listing that cannot be
+// read for another reason means yes, so the repository is still tried.
+func (g *generator) listed(dirURL, name string) bool {
+	g.mu.Lock()
+	c, ok := g.listings[dirURL]
+	if !ok {
+		c = &listingCall{done: make(chan struct{})}
+		g.listings[dirURL] = c
+	}
+	g.mu.Unlock()
+	if ok {
+		<-c.done
+	} else {
+		b, err := g.f.get(dirURL)
+		c.err = err
+		if err == nil {
+			c.dirs = parseDirListing(b)
+		}
+		close(c.done)
+	}
+	if errors.Is(c.err, errNotFound) {
+		return false
+	}
+	if c.err != nil || len(c.dirs) == 0 {
+		return true
+	}
+	return c.dirs[name]
 }
 
 // upstreamVersion is the package version without packaging suffixes.
@@ -318,6 +372,12 @@ func buildReleases(pr *product, src source, repo catalog.Repo, ix index, t targe
 		for _, n := range src.Rules.Latest {
 			if p, ok := newest(pick(expand(n))); ok {
 				set = append(set, p)
+			}
+		}
+		for _, n := range src.Rules.LatestOneOf {
+			if p, ok := newest(pick(expand(n))); ok {
+				set = append(set, p)
+				break
 			}
 		}
 		if kind == "deb" {

@@ -28,7 +28,7 @@ func main() {
 		prodList = flag.String("products", "", "comma-separated product keywords (default: all)")
 		osList   = flag.String("os", strings.Join(osOrder, ","), "comma-separated OS list")
 		archList = flag.String("arch", strings.Join(archOrder, ","), "comma-separated architectures")
-		cacheDir = flag.String("cache", defaultCacheDir(), "HTTP cache directory (empty disables it)")
+		cacheDir = flag.String("cache", defaultCacheDir(), "HTTP cache directory, shared by every run (empty disables it; $DBLAUNCH_CATALOG_CACHE sets the default)")
 		maxAge   = flag.Duration("max-age", 6*time.Hour, "reuse cached metadata younger than this without a request")
 		perHost  = flag.Int("per-host", 4, "concurrent requests per host")
 		minMajor = flag.String("min-series", "", "drop releases of older series, per product: percona-server=8.0,postgresql=15")
@@ -84,15 +84,27 @@ func main() {
 	if st != nil {
 		size = st.Size()
 	}
-	log.Printf("%d releases, %s, %.2f MB; %d requests (%d not modified), %d served from cache, %.1f MB downloaded, %s",
+	cacheNote := "cache disabled"
+	if *cacheDir != "" {
+		cacheNote = "cache " + *cacheDir
+	}
+	log.Printf("%d releases, %s, %.2f MB; %d requests (%d not modified), %d served from cache, %.1f MB downloaded, %s; %s",
 		total, *out, float64(size)/1e6, f.requests.Load(), f.notModified.Load(), f.cached.Load(),
-		float64(f.bytes.Load())/1e6, time.Since(start).Round(100*time.Millisecond))
+		float64(f.bytes.Load())/1e6, time.Since(start).Round(100*time.Millisecond), cacheNote)
 }
 
+// defaultCacheDir is $DBLAUNCH_CATALOG_CACHE when set, else
+// dblaunch/catalog-http under the user cache directory
+// ($XDG_CACHE_HOME or ~/.cache on Linux, ~/Library/Caches on macOS), else
+// under the system temporary directory. Every run without -cache shares
+// it, so a second run reuses the first one's downloads.
 func defaultCacheDir() string {
+	if d := os.Getenv("DBLAUNCH_CATALOG_CACHE"); d != "" {
+		return d
+	}
 	d, err := os.UserCacheDir()
 	if err != nil {
-		return ""
+		d = os.TempDir()
 	}
 	return filepath.Join(d, "dblaunch", "catalog-http")
 }
@@ -189,7 +201,7 @@ func (g *generator) run(selected []*product, targets []target, minSeries map[str
 	for pi, p := range selected {
 		for si, s := range p.Sources {
 			for _, t := range targets {
-				if osDefs[t.OS].Kind == s.Kind {
+				if s.appliesTo(t) {
 					jobs = append(jobs, &job{prod: pi, src: si, t: t})
 				}
 			}

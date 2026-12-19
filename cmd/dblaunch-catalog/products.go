@@ -11,10 +11,14 @@ import (
 // osDef describes a node OS: its package format and how vendors name it.
 type osDef struct {
 	Kind     string // rpm or deb
-	Major    string // EL major version
+	Major    string // EL or SLES major version
 	Codename string // Debian or Ubuntu codename
-	Distro   string // debian or ubuntu
+	Distro   string // debian, ubuntu or sles; "" for EL
 }
+
+// suse reports SUSE Linux Enterprise: rpm packages, installed by zypper.
+// Only sources marked SUSE are read for it.
+func (o osDef) suse() bool { return o.Distro == "sles" }
 
 var osDefs = map[string]osDef{
 	"el7":      {Kind: "rpm", Major: "7"},
@@ -25,10 +29,11 @@ var osDefs = map[string]osDef{
 	"jammy":    {Kind: "deb", Codename: "jammy", Distro: "ubuntu"},
 	"noble":    {Kind: "deb", Codename: "noble", Distro: "ubuntu"},
 	"bookworm": {Kind: "deb", Codename: "bookworm", Distro: "debian"},
+	"sles15":   {Kind: "rpm", Major: "15", Distro: "sles"},
 }
 
 // osOrder is the default OS list, in priority order.
-var osOrder = []string{"el8", "el9", "el10", "el7", "jammy", "noble", "bookworm", "focal"}
+var osOrder = []string{"el8", "el9", "el10", "el7", "jammy", "noble", "bookworm", "focal", "sles15"}
 
 var archOrder = []string{"x86_64", "aarch64"}
 
@@ -50,7 +55,11 @@ type rules struct {
 	Optional []string       // same version as the anchor, when present
 	Nearest  []string       // same version, else the newest older one
 	Latest   []string       // newest in the repository
-	Extras   map[string][]string
+	// LatestOneOf adds the newest build of the first of these names the
+	// repository has, for packages renamed between series (galera-4 and
+	// galera), which must not be installed together.
+	LatestOneOf []string
+	Extras      map[string][]string
 }
 
 // source is one way to find releases of a product: a set of repositories
@@ -59,6 +68,15 @@ type source struct {
 	Kind  string
 	Repos func(g *generator, t target) ([]catalog.Repo, error)
 	Rules rules
+	// SUSE makes an rpm source apply to SUSE targets too. Most vendors
+	// publish no SUSE repositories, so rpm sources are EL only by default.
+	SUSE bool
+}
+
+// appliesTo reports whether the source is read for target t.
+func (s source) appliesTo(t target) bool {
+	o := osDefs[t.OS]
+	return o.Kind == s.Kind && (!o.suse() || s.SUSE)
 }
 
 type product struct {
@@ -85,20 +103,26 @@ func seriesN(n int) func(string) string {
 	}
 }
 
-// pgSeries is the major version: "17" for 17.2, "9.6" for 9.6.24.
+// pgSeries is the major version: "17" for 17.2, "9.6" for 9.6.24 and
+// "8.4" for 8.4.22. Before 10, a major had two parts.
 func pgSeries(v string) string {
-	if strings.HasPrefix(v, "9.") {
+	if atoiSafe(v) < 10 {
 		return seriesN(2)(v)
 	}
 	return seriesN(1)(v)
 }
 
 const (
-	perconaKey    = "https://repo.percona.com/yum/PERCONA-PACKAGING-KEY"
-	pgdgRPMKey    = "https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL"
-	pgdgDebKey    = "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
-	mysqlKey      = "https://repo.mysql.com/RPM-GPG-KEY-mysql-2023"
-	mariadbKey    = "https://supplychain.mariadb.com/MariaDB-Server-GPG-KEY"
+	perconaKey  = "https://repo.percona.com/yum/PERCONA-PACKAGING-KEY"
+	pgdgKeys    = "https://download.postgresql.org/pub/repos/yum/keys/"
+	pgdgSLESKey = "https://download.postgresql.org/pub/repos/zypp/keys/PGDG-RPM-GPG-KEY-SLES15"
+	pgdgDebKey  = "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+	mysqlKey    = "https://repo.mysql.com/RPM-GPG-KEY-mysql-2023"
+	mariadbKey  = "https://supplychain.mariadb.com/MariaDB-Server-GPG-KEY"
+	// mariadbRPMKey adds the 2010 key file, which also holds the key that
+	// signed rpm builds until 2021 (1BB943DB: 10.1 to 10.4, early 10.5
+	// and 10.6). Deb repositories are all signed with the newer key.
+	mariadbRPMKey = mariadbKey + " https://yum.mariadb.org/RPM-GPG-KEY-MariaDB_2010"
 	clickhouseKey = "https://packages.clickhouse.com/rpm/stable/repodata/repomd.xml.key"
 )
 
@@ -139,24 +163,79 @@ func rpmSrc(repos func(*generator, target) ([]catalog.Repo, error), r rules) sou
 	return source{Kind: "rpm", Repos: repos, Rules: r}
 }
 
+// suseToo marks an rpm source as published for SUSE too.
+func suseToo(s source) source {
+	s.SUSE = true
+	return s
+}
+
 func debSrc(repos func(*generator, target) ([]catalog.Repo, error), r rules) source {
 	return source{Kind: "deb", Repos: repos, Rules: r}
 }
 
 func re(s string) *regexp.Regexp { return regexp.MustCompile(s) }
 
-var pgMajors = []string{"19", "18", "17", "16", "15", "14", "13", "12", "11"}
+// pgMajors are the PGDG majors scanned on rpm platforms, newest first.
+// anydbver offers 9.5 and later on el7 and 9.6 and later on el8.
+var pgMajors = []string{"19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9.6", "9.5"}
 
+// pgdgRPMKey returns the keys PGDG signs a major's rpm packages with on
+// one platform, separated by spaces (dnf takes a list). PGDG signs el7 and
+// aarch64 builds with their own keys, and older aarch64 builds of 11 with
+// keys it has since replaced. Builds of 10 and older are unsigned, or
+// signed with a key PGDG no longer publishes, so they get no key and the
+// repository is used without a signature check.
+func pgdgRPMKey(t target, major string) string {
+	if atoiSafe(major) < 11 {
+		return ""
+	}
+	el7 := osDefs[t.OS].Major == "7"
+	switch {
+	case t.Arch == "aarch64" && el7:
+		return pgdgKeys + "PGDG-RPM-GPG-KEY-AARCH64-RHEL7 " + pgdgKeys + "RPM-GPG-KEY-PGDG-AARCH64-RHEL7"
+	case t.Arch == "aarch64":
+		return pgdgKeys + "PGDG-RPM-GPG-KEY-AARCH64-RHEL " + pgdgKeys + "RPM-GPG-KEY-PGDG-AARCH64-RHEL8"
+	case el7:
+		return pgdgKeys + "PGDG-RPM-GPG-KEY-RHEL7"
+	}
+	return pgdgKeys + "PGDG-RPM-GPG-KEY-RHEL"
+}
+
+// pgdgRPM returns, for every major, the live PGDG repository and then its
+// archive. PGDG removes a major from download.postgresql.org once it is
+// end of life (the live URL answers 410) and keeps it, with every older
+// build, on yum-archive.postgresql.org. SUSE targets read the PGDG zypper
+// repositories, which have no archive.
 func pgdgRPM(_ *generator, t target) ([]catalog.Repo, error) {
+	o := osDefs[t.OS]
 	var out []catalog.Repo
 	for _, m := range pgMajors {
-		out = append(out, catalog.Repo{
-			Kind:    "rpm",
-			Name:    "pgdg" + m,
-			BaseURL: fmt.Sprintf("https://download.postgresql.org/pub/repos/yum/%s/redhat/rhel-%s-%s/", m, osDefs[t.OS].Major, t.Arch),
-			GPGKey:  pgdgRPMKey,
-			Module:  el8Module(t, "postgresql"),
-		})
+		name := "pgdg" + strings.ReplaceAll(m, ".", "")
+		if o.suse() {
+			out = append(out, catalog.Repo{
+				Kind:    "rpm",
+				Name:    name,
+				BaseURL: fmt.Sprintf("https://download.postgresql.org/pub/repos/zypp/%s/suse/sles-%s-%s/", m, o.Major, t.Arch),
+				GPGKey:  pgdgSLESKey,
+			})
+			continue
+		}
+		key := pgdgRPMKey(t, m)
+		out = append(out,
+			catalog.Repo{
+				Kind:    "rpm",
+				Name:    name,
+				BaseURL: fmt.Sprintf("https://download.postgresql.org/pub/repos/yum/%s/redhat/rhel-%s-%s/", m, o.Major, t.Arch),
+				GPGKey:  key,
+				Module:  el8Module(t, "postgresql"),
+			},
+			catalog.Repo{
+				Kind:    "rpm",
+				Name:    name + "-archive",
+				BaseURL: fmt.Sprintf("https://yum-archive.postgresql.org/%s/redhat/rhel-%s-%s/", m, o.Major, t.Arch),
+				GPGKey:  key,
+				Module:  el8Module(t, "postgresql"),
+			})
 	}
 	return out, nil
 }
@@ -179,6 +258,7 @@ var mysqlStreams = []struct{ path, id, comp string }{
 	{"mysql-8.4-community", "mysql-8.4-lts-community", "mysql-8.4-lts"},
 	{"mysql-8.0-community", "mysql80-community", "mysql-8.0"},
 	{"mysql-5.7-community", "mysql57-community", "mysql-5.7"},
+	{"mysql-5.6-community", "mysql56-community", "mysql-5.6"},
 }
 
 func mysqlRepos(_ *generator, t target) ([]catalog.Repo, error) {
@@ -254,7 +334,9 @@ func mongoRepos(_ *generator, t target) ([]catalog.Repo, error) {
 }
 
 // mariadbRepos lists archive.mariadb.org, which keeps one repository per
-// MariaDB version, and returns those of the curated, supported series.
+// MariaDB version, and returns those of the scanned series that exist for
+// the target. The directory listings of a version say which platforms it
+// was built for, so absent ones cost no request.
 func mariadbRepos(g *generator, t target) ([]catalog.Repo, error) {
 	versions, err := g.mariadbVersions()
 	if err != nil {
@@ -269,12 +351,19 @@ func mariadbRepos(g *generator, t target) ([]catalog.Repo, error) {
 			if t.Arch == "aarch64" {
 				arch = "aarch64"
 			}
+			dir := fmt.Sprintf("rhel%s-%s", o.Major, arch)
+			if !g.listed(base+"/yum/", dir) {
+				continue
+			}
 			out = append(out, catalog.Repo{
-				Kind: "rpm", Name: "mariadb", GPGKey: mariadbKey,
-				BaseURL: fmt.Sprintf("%s/yum/rhel%s-%s/", base, o.Major, arch),
+				Kind: "rpm", Name: "mariadb", GPGKey: mariadbRPMKey,
+				BaseURL: base + "/yum/" + dir + "/",
 				Module:  el8Module(t, "mariadb"),
 			})
 		} else {
+			if !g.listed(base+"/repo/"+o.Distro+"/dists/", o.Codename) {
+				continue
+			}
 			out = append(out, catalog.Repo{
 				Kind: "deb", Name: "mariadb", GPGKey: mariadbKey,
 				BaseURL: base + "/repo/" + o.Distro, Suite: o.Codename, Comps: "main",
@@ -306,7 +395,8 @@ var products = []product{
 					"mysql-shell":  {"percona-mysql-shell"},
 				},
 			}),
-			rpmSrc(perconaRepos("mysql", "ps-57", "ps-56"), rules{
+			// 5.7 and older; the original "percona" repository keeps 5.5.
+			rpmSrc(perconaRepos("mysql", "ps-57", "ps-56", "percona"), rules{
 				Anchor:   re(`^Percona-Server-server-(\d+)$`),
 				With:     []string{"Percona-Server-client-{1}", "Percona-Server-shared-{1}"},
 				Optional: []string{"Percona-Server-shared-compat-{1}"},
@@ -350,14 +440,24 @@ var products = []product{
 	{
 		Keyword: "percona-server-mongodb", Display: "Percona Server for MongoDB", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44"), rules{
+			rpmSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
 				Anchor:   re(`^percona-server-mongodb-server$`),
 				With:     []string{"percona-server-mongodb-mongos"},
 				Optional: []string{"percona-server-mongodb", "percona-server-mongodb-shell"},
 				Nearest:  []string{"percona-server-mongodb-tools"},
 				Latest:   []string{"percona-mongodb-mongosh"},
 			}),
-			debSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44"), rules{
+			// 3.6 and older: one package set per series
+			// (Percona-Server-MongoDB-36-server, and no suffix for 3.0).
+			// psmdb-36 keeps the last 3.6 builds; the original "percona"
+			// repository keeps 3.0 to 3.6.
+			rpmSrc(perconaRepos("", "psmdb-36", "percona"), rules{
+				Anchor:   re(`^Percona-Server-MongoDB(-\d+)?-server$`),
+				With:     []string{"Percona-Server-MongoDB{1}-mongos"},
+				Optional: []string{"Percona-Server-MongoDB{1}", "Percona-Server-MongoDB{1}-shell"},
+				Nearest:  []string{"Percona-Server-MongoDB{1}-tools"},
+			}),
+			debSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
 				Anchor:   re(`^percona-server-mongodb-server$`),
 				With:     []string{"percona-server-mongodb-mongos"},
 				Optional: []string{"percona-server-mongodb", "percona-server-mongodb-shell"},
@@ -375,12 +475,13 @@ var products = []product{
 	{
 		Keyword: "postgresql", Display: "PostgreSQL", Series: pgSeries,
 		Sources: []source{
-			rpmSrc(pgdgRPM, rules{
+			suseToo(rpmSrc(pgdgRPM, rules{
 				Anchor: re(`^postgresql(\d+)-server$`),
 				With:   []string{"postgresql{1}", "postgresql{1}-libs", "postgresql{1}-contrib"},
-			}),
+			})),
 			debSrc(pgdgDeb, rules{
-				Anchor: re(`^postgresql-(\d+)$`),
+				// postgresql-17, and postgresql-9.6 before 10.
+				Anchor: re(`^postgresql-(\d+(?:\.\d+)?)$`),
 				With:   []string{"postgresql-client-{1}"},
 				Latest: []string{"postgresql-common", "postgresql-client-common"},
 			}),
@@ -436,15 +537,16 @@ var products = []product{
 	{
 		Keyword: "mariadb", Display: "MariaDB", Series: seriesN(2),
 		Sources: []source{
+			// galera-4 from 10.4 on, galera (3) before.
 			rpmSrc(mariadbRepos, rules{
-				Anchor: re(`^MariaDB-server$`),
-				With:   []string{"MariaDB-client", "MariaDB-common", "MariaDB-shared"},
-				Latest: []string{"galera-4"},
+				Anchor:      re(`^MariaDB-server$`),
+				With:        []string{"MariaDB-client", "MariaDB-common", "MariaDB-shared"},
+				LatestOneOf: []string{"galera-4", "galera"},
 			}),
 			debSrc(mariadbRepos, rules{
-				Anchor: re(`^mariadb-server$`),
-				With:   []string{"mariadb-client"},
-				Latest: []string{"galera-4"},
+				Anchor:      re(`^mariadb-server$`),
+				With:        []string{"mariadb-client"},
+				LatestOneOf: []string{"galera-4", "galera-3"},
 			}),
 		},
 	},
@@ -464,21 +566,25 @@ var products = []product{
 	{
 		Keyword: "percona-xtrabackup", Display: "Percona XtraBackup", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24"), rules{Anchor: re(`^percona-xtrabackup-(\d+)$`)}),
+			// percona-xtrabackup with no suffix is 2.2 and 2.3, in the
+			// original "percona" repository.
+			rpmSrc(perconaRepos("", "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24", "percona"), rules{Anchor: re(`^percona-xtrabackup(-\d+)?$`)}),
 			debSrc(perconaRepos("", "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24"), rules{Anchor: re(`^percona-xtrabackup-(\d+)$`)}),
 		},
 	},
 	{
 		Keyword: "pmm-client", Display: "PMM Client", Series: seriesN(1),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "pmm3-client", "pmm2-client"), rules{Anchor: re(`^pmm2?-client$`)}),
+			// PMM 1 clients are in the original "percona" repository.
+			rpmSrc(perconaRepos("", "pmm3-client", "pmm2-client", "percona"), rules{Anchor: re(`^pmm2?-client$`)}),
 			debSrc(perconaRepos("", "pmm3-client", "pmm2-client"), rules{Anchor: re(`^pmm2?-client$`)}),
 		},
 	},
 	{
 		Keyword: "percona-proxysql", Display: "Percona ProxySQL", Series: seriesN(1),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "proxysql"), rules{Anchor: re(`^proxysql\d*$`)}),
+			// ProxySQL 1.x is in the original "percona" repository.
+			rpmSrc(perconaRepos("", "proxysql", "percona"), rules{Anchor: re(`^proxysql\d*$`)}),
 			debSrc(perconaRepos("", "proxysql"), rules{Anchor: re(`^proxysql\d*$`)}),
 		},
 	},
@@ -512,7 +618,8 @@ var products = []product{
 	{
 		Keyword: "sysbench", Display: "Sysbench", Series: seriesN(1),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "sysbench"), rules{Anchor: re(`^sysbench$`)}),
+			// sysbench 0.5 is in the original "percona" repository.
+			rpmSrc(perconaRepos("", "sysbench", "percona"), rules{Anchor: re(`^sysbench$`)}),
 			debSrc(perconaRepos("", "sysbench"), rules{Anchor: re(`^sysbench$`)}),
 		},
 	},

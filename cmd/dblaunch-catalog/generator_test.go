@@ -329,3 +329,200 @@ func TestDecompressGzipPadding(t *testing.T) {
 		t.Errorf("plain: %q", b)
 	}
 }
+
+func TestPgSeriesOld(t *testing.T) {
+	for v, want := range map[string]string{"8.4.22-9": "8.4", "9.0.23-10": "9.0", "10.23-9": "10", "19.0-1": "19"} {
+		if got := pgSeries(v); got != want {
+			t.Errorf("pgSeries(%q) = %q, want %q", v, got, want)
+		}
+	}
+}
+
+func TestPgdgRPMRepos(t *testing.T) {
+	repos, err := pgdgRPM(nil, target{"el8", "x86_64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(repos) != 2*len(pgMajors) {
+		t.Fatalf("want a live and an archive repository per major, got %d", len(repos))
+	}
+	byName := map[string]catalog.Repo{}
+	for _, r := range repos {
+		byName[r.Name] = r
+	}
+	r := byName["pgdg12-archive"]
+	if r.BaseURL != "https://yum-archive.postgresql.org/12/redhat/rhel-8-x86_64/" || r.GPGKey != pgdgKeys+"PGDG-RPM-GPG-KEY-RHEL" || r.Module != "postgresql" {
+		t.Errorf("pgdg12-archive: %+v", r)
+	}
+	if r := byName["pgdg96"]; r.BaseURL != "https://download.postgresql.org/pub/repos/yum/9.6/redhat/rhel-8-x86_64/" || r.GPGKey != "" {
+		t.Errorf("pgdg96 must have no key (unsigned builds): %+v", r)
+	}
+
+	if k := pgdgRPMKey(target{"el7", "x86_64"}, "15"); k != pgdgKeys+"PGDG-RPM-GPG-KEY-RHEL7" {
+		t.Errorf("el7 key %q", k)
+	}
+	if k := pgdgRPMKey(target{"el9", "aarch64"}, "17"); !strings.HasPrefix(k, pgdgKeys+"PGDG-RPM-GPG-KEY-AARCH64-RHEL ") {
+		t.Errorf("aarch64 key %q", k)
+	}
+
+	repos, _ = pgdgRPM(nil, target{"sles15", "x86_64"})
+	if len(repos) != len(pgMajors) {
+		t.Fatalf("sles15: want one zypper repository per major, got %d", len(repos))
+	}
+	if r := repos[2]; r.Name != "pgdg17" || r.BaseURL != "https://download.postgresql.org/pub/repos/zypp/17/suse/sles-15-x86_64/" || r.GPGKey != pgdgSLESKey || r.Module != "" {
+		t.Errorf("sles15 pgdg17: %+v", r)
+	}
+}
+
+func TestSourceAppliesTo(t *testing.T) {
+	rpm := rpmSrc(nil, rules{})
+	if !rpm.appliesTo(target{"el9", "x86_64"}) || rpm.appliesTo(target{"sles15", "x86_64"}) || rpm.appliesTo(target{"jammy", "x86_64"}) {
+		t.Error("an rpm source is EL only by default")
+	}
+	if !suseToo(rpm).appliesTo(target{"sles15", "x86_64"}) {
+		t.Error("suseToo must add SUSE")
+	}
+	if debSrc(nil, rules{}).appliesTo(target{"sles15", "x86_64"}) {
+		t.Error("deb source on sles15")
+	}
+}
+
+func TestParseDirListing(t *testing.T) {
+	html := `<a href="../">../</a>
+<a href="rhel7-amd64/">rhel7-amd64/</a>
+<a href="rhel8-aarch64/">rhel8-aarch64/</a>
+<a href="sha256sums.txt">sha256sums.txt</a>
+<a href="?C=N;O=D">Name</a>`
+	got := parseDirListing([]byte(html))
+	if !reflect.DeepEqual(got, map[string]bool{"rhel7-amd64": true, "rhel8-aarch64": true}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestListedAndMariaDBRepos(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/yum/":
+			w.Write([]byte(`<a href="rhel7-amd64/">x</a> <a href="rhel8-amd64/">x</a>`))
+		case "/empty/":
+			w.Write([]byte(`nothing here`))
+		case "/broken/":
+			w.WriteHeader(http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	g := newGenerator(newFetcher("", 0, 2), nil, false)
+	for _, tt := range []struct {
+		dir, name string
+		want      bool
+	}{
+		{"/yum/", "rhel8-amd64", true},
+		{"/yum/", "rhel9-amd64", false},
+		{"/missing/", "rhel8-amd64", false}, // no listing: not built
+		{"/empty/", "rhel8-amd64", true},    // unreadable listing: try the repository
+		{"/broken/", "rhel8-amd64", true},
+	} {
+		if got := g.listed(srv.URL+tt.dir, tt.name); got != tt.want {
+			t.Errorf("listed(%s, %s) = %v, want %v", tt.dir, tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestLegacyPSMDBRules(t *testing.T) {
+	const xml = `<metadata>
+<package type="rpm"><name>Percona-Server-MongoDB-34-server</name><arch>x86_64</arch><version epoch="0" ver="3.4.10" rel="2.10.el7"/></package>
+<package type="rpm"><name>Percona-Server-MongoDB-34-mongos</name><arch>x86_64</arch><version epoch="0" ver="3.4.10" rel="2.10.el7"/></package>
+<package type="rpm"><name>Percona-Server-MongoDB-34-tools</name><arch>x86_64</arch><version epoch="0" ver="3.4.9" rel="2.9.el7"/></package>
+<package type="rpm"><name>Percona-Server-MongoDB-server</name><arch>x86_64</arch><version epoch="0" ver="3.0.15" rel="1.10.el7"/></package>
+<package type="rpm"><name>Percona-Server-MongoDB-mongos</name><arch>x86_64</arch><version epoch="0" ver="3.0.15" rel="1.10.el7"/></package>
+</metadata>`
+	ix, err := parsePrimary(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pr *product
+	for i := range products {
+		if products[i].Keyword == "percona-server-mongodb" {
+			pr = &products[i]
+		}
+	}
+	src := pr.Sources[1]
+	rels := buildReleases(pr, src, catalog.Repo{Kind: "rpm"}, ix, target{"el7", "x86_64"})
+	sort.Slice(rels, func(i, j int) bool { return rels[i].Version > rels[j].Version })
+	if len(rels) != 2 {
+		t.Fatalf("want 3.4 and 3.0, got %+v", rels)
+	}
+	want := []string{
+		"Percona-Server-MongoDB-34-server-3.4.10-2.10.el7.x86_64",
+		"Percona-Server-MongoDB-34-mongos-3.4.10-2.10.el7.x86_64",
+		"Percona-Server-MongoDB-34-tools-3.4.9-2.9.el7.x86_64",
+	}
+	if rels[0].Version != "3.4.10-2" || rels[0].Series != "3.4" || !reflect.DeepEqual(rels[0].Packages, want) {
+		t.Errorf("3.4: %+v", rels[0])
+	}
+	if rels[1].Version != "3.0.15-1" || rels[1].Packages[1] != "Percona-Server-MongoDB-mongos-3.0.15-1.10.el7.x86_64" {
+		t.Errorf("3.0: %+v", rels[1])
+	}
+}
+
+func TestPostgreSQLDebOldMajors(t *testing.T) {
+	const txt = `Package: postgresql-9.6
+Architecture: amd64
+Version: 9.6.24-9.pgdg120+1
+
+Package: postgresql-client-9.6
+Architecture: amd64
+Version: 9.6.24-9.pgdg120+1
+
+Package: postgresql-17
+Architecture: amd64
+Version: 17.2-1.pgdg120+1
+
+Package: postgresql-client-17
+Architecture: amd64
+Version: 17.2-1.pgdg120+1
+`
+	ix, err := parsePackages(strings.NewReader(txt))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pr *product
+	for i := range products {
+		if products[i].Keyword == "postgresql" {
+			pr = &products[i]
+		}
+	}
+	rels := buildReleases(pr, pr.Sources[1], catalog.Repo{Kind: "deb"}, ix, target{"bookworm", "x86_64"})
+	got := map[string]string{}
+	for _, r := range rels {
+		got[r.Version] = r.Series
+	}
+	if !reflect.DeepEqual(got, map[string]string{"9.6.24-9": "9.6", "17.2-1": "17"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
+func TestLatestOneOf(t *testing.T) {
+	const xml = `<metadata>
+<package type="rpm"><name>MariaDB-server</name><arch>x86_64</arch><version epoch="0" ver="10.4.1" rel="1.el7.centos"/></package>
+<package type="rpm"><name>galera</name><arch>x86_64</arch><version epoch="0" ver="25.3.24" rel="1.el7.centos"/></package>
+<package type="rpm"><name>galera-4</name><arch>x86_64</arch><version epoch="0" ver="26.4.0" rel="1.el7.centos"/></package>
+</metadata>`
+	ix, err := parsePrimary(strings.NewReader(xml))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := &product{Keyword: "mariadb", Series: seriesN(2)}
+	src := rpmSrc(nil, rules{Anchor: re(`^MariaDB-server$`), LatestOneOf: []string{"galera-4", "galera"}})
+	rels := buildReleases(pr, src, catalog.Repo{Kind: "rpm"}, ix, target{"el7", "x86_64"})
+	if len(rels) != 1 || !reflect.DeepEqual(rels[0].Packages, []string{"MariaDB-server-10.4.1-1.el7.centos.x86_64", "galera-4-26.4.0-1.el7.centos.x86_64"}) {
+		t.Errorf("want galera-4 only: %+v", rels)
+	}
+	delete(ix, "galera-4")
+	rels = buildReleases(pr, src, catalog.Repo{Kind: "rpm"}, ix, target{"el7", "x86_64"})
+	if len(rels) != 1 || rels[0].Packages[1] != "galera-25.3.24-1.el7.centos.x86_64" {
+		t.Errorf("want galera when galera-4 is absent: %+v", rels)
+	}
+}

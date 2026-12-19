@@ -29,12 +29,18 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# syntax=docker/dockerfile:1\nFROM %s\n", base)
 	repos := map[string]catalog.Repo{}
+	optional := map[string]bool{}
 	var pkgs, post []string
 	for _, in := range installs {
-		for _, r := range append([]catalog.Repo{in.Repo}, in.Repos...) {
+		for _, r := range in.Repos {
 			if r.Name != "" {
 				repos[r.Name] = r
+				optional[r.Name] = true
 			}
+		}
+		if in.Repo.Name != "" {
+			repos[in.Repo.Name] = in.Repo
+			optional[in.Repo.Name] = false
 		}
 		pkgs = append(pkgs, in.Packages...)
 		post = append(post, in.Post...)
@@ -54,12 +60,28 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 			if r.GPGKey != "" {
 				gpg = "gpgcheck=1\\ngpgkey=" + r.GPGKey
 			}
-			fmt.Fprintf(&b, "RUN printf '[%s]\\nname=%s\\nbaseurl=%s\\nenabled=1\\n%s\\n' > /etc/yum.repos.d/%s.repo\n",
-				id, r.Name, r.BaseURL, gpg, id)
+			if optional[r.Name] {
+				// A dependency repository may not exist for every OS.
+				gpg += "\\nskip_if_unavailable=1"
+			}
+			dir := "/etc/yum.repos.d"
+			if o.Family == FamilySUSE {
+				dir = "/etc/zypp/repos.d" // same ini format
+			}
+			fmt.Fprintf(&b, "RUN printf '[%s]\\nname=%s\\nbaseurl=%s\\nenabled=1\\n%s\\n' > %s/%s.repo\n",
+				id, r.Name, r.BaseURL, gpg, dir, id)
 			if r.Module != "" {
 				modules[r.Module] = true
 			}
 		case "deb":
+			if optional[r.Name] {
+				// Only when the suite exists: apt fails on a missing one.
+				kr := "/usr/share/keyrings/" + id + ".gpg"
+				fmt.Fprintf(&b, "RUN if curl -fsI %[4]s/dists/%[5]s/Release >/dev/null; then curl -fsSL %[1]s | gpg --dearmor > %[2]s && \\\n"+
+					"    echo 'deb [signed-by=%[2]s] %[4]s %[5]s %[6]s' > /etc/apt/sources.list.d/%[3]s.list; fi\n",
+					r.GPGKey, kr, id, r.BaseURL, r.Suite, r.Comps)
+				continue
+			}
 			kr := "/usr/share/keyrings/" + id + ".gpg"
 			fmt.Fprintf(&b, "RUN curl -fsSL %s | gpg --dearmor > %s && \\\n"+
 				"    echo 'deb [signed-by=%s] %s %s %s' > /etc/apt/sources.list.d/%s.list\n",
