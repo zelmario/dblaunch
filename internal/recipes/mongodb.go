@@ -112,11 +112,17 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	if !start {
 		return
 	}
+	// With kerberos-server=, the keytab step restarts mongod, so it runs
+	// before the node initiates or joins a replica set.
+	ready := configure
+	if c.Get("kerberos-server") != "" {
+		ready = StepID(n.Name, c.Keyword, "kerberos")
+	}
 	src := c.Get("master")
 	if rs == "" || src == "" {
 		// Standalone, or the first member of a replica set.
 		g.Add(engine.Step{
-			ID: StepID(n.Name, c.Keyword, "initiate"), Node: n.Name, Deps: []string{configure}, Timeout: 2 * time.Minute,
+			ID: StepID(n.Name, c.Keyword, "initiate"), Node: n.Name, Deps: []string{ready}, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error {
 				_, err := x.Exec(ctx, n.Name, mongoInitiateScript(n.Name, rs, c.Get("role") == "cfg", user, pass))
 				return err
@@ -126,13 +132,13 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	}
 	srcComp := mongoComponent(x.Node(src))
 	if srcComp == nil {
-		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Deps: []string{configure},
+		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Deps: []string{ready},
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no MongoDB server to join", src) }})
 		return
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Timeout: 3 * time.Minute,
-		Deps: []string{configure, StepID(src, srcComp.Keyword, "initiate")},
+		Deps: []string{ready, StepID(src, srcComp.Keyword, "initiate")},
 		Run: func(ctx context.Context) error {
 			if _, err := x.Exec(ctx, src, mongoAddScript(n.Name, user, pass)); err != nil {
 				return err

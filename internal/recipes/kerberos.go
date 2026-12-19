@@ -42,7 +42,8 @@ func kerberosSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 rm -f /etc/samba/smb.conf; rm -rf /var/lib/samba/private/* /var/lib/samba/sysvol 2>/dev/null || true
 samba-tool domain provision --realm=%[1]s --domain=EXAMPLE --server-role=dc --dns-backend=SAMBA_INTERNAL \
   --adminpass=%[2]s --option="ldap server require strong auth = No" --option="dns forwarder = 127.0.0.11" >/tmp/dblaunch-provision.log 2>&1 || { tail -20 /tmp/dblaunch-provision.log; exit 1; }
-cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'
+%[3]sDBLAUNCH_KRB5
 systemctl unmask samba-ad-dc >/dev/null 2>&1; systemctl enable samba-ad-dc >/dev/null 2>&1
 systemctl restart samba-ad-dc || { journalctl -u samba-ad-dc --no-pager | tail -15; exit 1; }
 for i in $(seq 1 300); do (exec 3<>/dev/tcp/127.0.0.1/88) 2>/dev/null && break; sleep 0.1; done
@@ -52,7 +53,7 @@ for i in 1 2 3; do
 done
 samba-tool user list | grep -q dbauser01
 touch /root/kerberos-samba.configured
-`, krbRealm, shellQuote(pass))
+`, krbRealm, shellQuote(pass), krb5Conf(n.Name, n.Name))
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
@@ -92,14 +93,10 @@ func krb5Conf(kdc, host string) string {
 }
 
 func kerberosMongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, mongo *plan.Component, kdc string) {
-	member := StepID(n.Name, mongo.Keyword, "initiate")
 	primary := mongo.Get("replica-set") == "" || mongo.Get("master") == ""
-	if !primary {
-		member = StepID(n.Name, mongo.Keyword, "join")
-	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, mongo.Keyword, "kerberos"), Node: n.Name, Timeout: 3 * time.Minute,
-		Deps: []string{member, StepID(kdc, "kerberos", "configure")},
+		Deps: []string{StepID(n.Name, mongo.Keyword, "configure"), StepID(kdc, "kerberos", "configure")},
 		Run: func(ctx context.Context) error {
 			svc := "mongodbsvc_" + n.Name
 			// The keytab is made on the KDC and copied through dblaunch.
@@ -126,13 +123,21 @@ grep -q 'GSSAPI' /etc/mongod.conf || sed -i 's/^\(  authenticationMechanisms: .*
 systemctl daemon-reload; systemctl restart mongod
 for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 0.1; done
 `, krb5Conf(kdc, n.Name), shellQuote(kt))
-			if primary {
-				js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
+			_, err = x.Exec(ctx, n.Name, script)
+			return err
+		},
+	})
+	if !primary {
+		return
+	}
+	g.Add(engine.Step{
+		ID: StepID(n.Name, mongo.Keyword, "kerberos-user"), Node: n.Name, Timeout: time.Minute,
+		Deps: []string{StepID(n.Name, mongo.Keyword, "initiate")},
+		Run: func(ctx context.Context) error {
+			js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
 const ext = db.getSiblingDB("$external");
 if (!ext.getUser("dbauser01@` + krbRealm + `")) ext.createUser({user: "dbauser01@` + krbRealm + `", roles: [{role: "root", db: "admin"}]});`
-				script += mongosh(mongoURI(mongo.Get("user"), mongo.Get("password")), js)
-			}
-			_, err = x.Exec(ctx, n.Name, script)
+			_, err := x.Exec(ctx, n.Name, mongosh(mongoURI(mongo.Get("user"), mongo.Get("password")), js))
 			return err
 		},
 	})
