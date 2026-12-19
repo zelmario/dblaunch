@@ -212,6 +212,11 @@ func pbmWaitAgents(ctx context.Context, x *Ctx, node, uri string, size int) erro
 			return false, strings.TrimSpace(out), nil
 		}
 		var st pbmStatus
+		// PBM prints a warning line before the JSON when it does not
+		// support the server's version (2.17 on PSMDB 6.0).
+		if i := strings.Index(out, "{"); i > 0 {
+			out = out[i:]
+		}
 		if err := json.Unmarshal([]byte(out), &st); err != nil {
 			return false, "pbm status: " + strings.TrimSpace(out), nil
 		}
