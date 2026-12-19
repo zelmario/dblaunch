@@ -31,6 +31,14 @@ type FastRecipe struct {
 	// Prepare, when set, initializes a data directory once per image and
 	// settings, and saves it as a derived image that deploys start from.
 	Prepare func(c *plan.Component) *Prepare
+	// Companion recipes run next to the node's main image (pmm-client,
+	// coroot-client): their Steps join the main recipe's, and their
+	// Checks run as their own. A companion alone on a node is the main
+	// recipe.
+	Companion bool
+	// Tag, when set, maps a version to the image tag (pmm-client:3.7.0-7
+	// runs percona/pmm-client:3.7.0).
+	Tag func(spec string) string
 }
 
 // Prepare describes how to make a prepared image.
@@ -50,7 +58,54 @@ func registerFast(keyword string, r FastRecipe) { fastRegistry[keyword] = r }
 // LookupFast returns the image recipe of a keyword.
 func LookupFast(keyword string) (FastRecipe, bool) {
 	r, ok := fastRegistry[keyword]
+	if ok {
+		r.Steps = withCompanions(r.Steps)
+	}
 	return r, ok
+}
+
+// MainFast returns the component whose image a node runs: the first
+// non-companion image keyword, else the first companion (pmm-client alone
+// on its node). Callers should use it instead of the first LookupFast hit,
+// so "pmm-client:... ps:8.4" runs Percona Server with a sidecar.
+func MainFast(n *plan.Node) (*plan.Component, FastRecipe, bool) {
+	var comp *plan.Component
+	for _, c := range n.Components {
+		r, ok := fastRegistry[c.Keyword]
+		if !ok {
+			continue
+		}
+		if !r.Companion {
+			comp = c
+			break
+		}
+		if comp == nil && r.Run != nil {
+			comp = c
+		}
+	}
+	if comp == nil {
+		return nil, FastRecipe{}, false
+	}
+	r, _ := LookupFast(comp.Keyword)
+	return comp, r, true
+}
+
+// withCompanions adds the steps of the node's other components that are
+// companions, so a main image recipe brings them along.
+func withCompanions(steps func(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)) func(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+	return func(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+		if steps != nil {
+			steps(g, x, n, c)
+		}
+		for _, o := range n.Components {
+			if o == c {
+				continue
+			}
+			if cr, ok := fastRegistry[o.Keyword]; ok && cr.Companion && cr.Steps != nil {
+				cr.Steps(g, x, n, o)
+			}
+		}
+	}
 }
 
 // ImageRef returns the image a component runs: docker-image=<ref> when
@@ -73,6 +128,9 @@ func ImageRef(r FastRecipe, c *plan.Component, defaultTag string) string {
 
 func tagFor(c *plan.Component, def string) string {
 	if c.Spec != "" && c.Spec != "latest" {
+		if r, ok := fastRegistry[c.Keyword]; ok && r.Tag != nil {
+			return r.Tag(c.Spec)
+		}
 		return c.Spec
 	}
 	if def != "" {

@@ -175,15 +175,10 @@ func Summary(r *Result, n int) string {
 
 // addImageNode adds the steps of a node that runs a vendor image.
 func addImageNode(g *engine.Graph, x *recipes.Ctx, n *plan.Node, o Options) error {
-	var comp *plan.Component
-	var fr recipes.FastRecipe
-	for _, c := range n.Components {
-		if r, ok := recipes.LookupFast(c.Keyword); ok {
-			comp, fr = c, r
-			break
-		}
-	}
-	if comp == nil {
+	// The database image, whatever order the node lists its components
+	// in: companions such as pmm-client run beside it.
+	comp, fr, ok := recipes.MainFast(n)
+	if !ok {
 		kw := ""
 		if len(n.Components) > 0 {
 			kw = n.Components[0].Keyword
