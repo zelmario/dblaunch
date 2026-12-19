@@ -2,8 +2,20 @@ package corpus
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
+
+// TestEveryLineIsAnEntry catches a line parse would skip: one without the
+// "name | arguments" separator.
+func TestEveryLineIsAnEntry(t *testing.T) {
+	for i, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") && !strings.Contains(line, "|") {
+			t.Errorf("corpus.txt:%d has no '|': %.60s", i+1, line)
+		}
+	}
+}
 
 func TestAllParses(t *testing.T) {
 	es := All()
