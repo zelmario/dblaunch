@@ -152,8 +152,10 @@ func BaseDockerfile(o OS) string {
 	if o.SystemdReplacement {
 		fmt.Fprintf(&b, "ADD --checksum=sha256:%s %s /usr/bin/systemctl\n", systemctlReplacementSHA256, systemctlReplacementURL)
 		b.WriteString("RUN chmod 0755 /usr/bin/systemctl\n")
-		// Host keys per node, then the replacement becomes PID 1.
-		b.WriteString(`CMD ["/bin/sh", "-c", "ssh-keygen -A >/dev/null 2>&1; exec /usr/bin/systemctl init"]` + "\n")
+		// What systemd does at boot and the replacement does not: runtime
+		// directories from tmpfiles.d (/run/mysqld and others), and host
+		// keys per node. Then the replacement becomes PID 1.
+		b.WriteString(`CMD ["/bin/sh", "-c", "systemd-tmpfiles --create --boot >/dev/null 2>&1; ssh-keygen -A >/dev/null 2>&1; exec /usr/bin/systemctl init"]` + "\n")
 		return b.String()
 	}
 	b.WriteString("STOPSIGNAL SIGRTMIN+3\n")

@@ -1,0 +1,136 @@
+// Package deploy turns a plan into a graph of steps and runs it: build or
+// reuse node images, create the containers in parallel, wait for systemd,
+// then configure and wire every component.
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zelmario/dblaunch/internal/docker"
+	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/node"
+	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/recipes"
+)
+
+// Options of a deploy.
+type Options struct {
+	Scope    docker.Scope
+	Keep     bool
+	Memory   string
+	CPUs     string
+	Parallel int // concurrent steps, 0 for no limit
+	Events   func(engine.Event)
+}
+
+// Result of a deploy.
+type Result struct {
+	Namespace string          `json:"namespace"`
+	Duration  time.Duration   `json:"duration_ns"`
+	Steps     []engine.Result `json:"steps"`
+}
+
+// Build returns the step graph of a plan without running it.
+func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
+	g := engine.NewGraph()
+	x := &recipes.Ctx{Plan: p, Scope: o.Scope}
+	var prep []string
+	if !o.Keep {
+		g.Add(engine.Step{ID: "namespace/clean", Timeout: 2 * time.Minute,
+			Run: func(ctx context.Context) error { return docker.Destroy(ctx, o.Scope) }})
+		prep = []string{"namespace/clean"}
+	}
+	g.Add(engine.Step{ID: "namespace/network", Deps: prep, Timeout: time.Minute,
+		Run: func(ctx context.Context) error { return node.EnsureNetwork(ctx, o.Scope) }})
+
+	for _, n := range p.Nodes {
+		if n.Provider != plan.ProviderOS {
+			return nil, fmt.Errorf("%s: %s nodes are not supported by this build yet", n.Name, n.Provider)
+		}
+		osd, ok := images.LookupOS(n.OS)
+		if !ok {
+			return nil, fmt.Errorf("%s: no base image for OS %q", n.Name, n.OS)
+		}
+		baseDF := images.BaseDockerfile(osd)
+		baseTag := images.Tag("base", osd.Name, baseDF)
+		baseStep := "image/" + baseTag
+		if !g.Has(baseStep) {
+			g.Add(engine.Step{ID: baseStep, Timeout: 30 * time.Minute,
+				Run: func(ctx context.Context) error { return images.Build(ctx, baseTag, baseDF, nil) }})
+		}
+		var installs []images.Install
+		for _, c := range n.Components {
+			r, ok := recipes.Lookup(c.Keyword)
+			if !ok {
+				return nil, fmt.Errorf("%s: %s is not supported by this build yet", n.Name, c.Keyword)
+			}
+			if r.Image == nil {
+				continue
+			}
+			in, err := r.Image(n, c, osd)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", n.Name, err)
+			}
+			installs = append(installs, in)
+		}
+		tag, imgStep := baseTag, baseStep
+		if len(installs) > 0 {
+			df := images.ProductDockerfile(osd, baseTag, installs)
+			tag = images.Tag("node", osd.Name, df)
+			imgStep = "image/" + tag
+			if !g.Has(imgStep) {
+				g.Add(engine.Step{ID: imgStep, Deps: []string{baseStep}, Timeout: 30 * time.Minute,
+					Run: func(ctx context.Context) error { return images.Build(ctx, tag, df, nil) }})
+			}
+		}
+		n := n
+		create := n.Name + "/create"
+		g.Add(engine.Step{ID: create, Node: n.Name, Deps: []string{imgStep, "namespace/network"}, Timeout: 2 * time.Minute,
+			Run: func(ctx context.Context) error {
+				sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: tag, Provider: n.Provider, OS: n.OS,
+					Memory: o.Memory, CPUs: o.CPUs, Systemd: true}
+				return node.Create(ctx, sp)
+			}})
+		g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{create},
+			Run: func(ctx context.Context) error {
+				return node.WaitBoot(ctx, o.Scope.Container(n.Name), 2*time.Minute)
+			}})
+		for _, c := range n.Components {
+			r, _ := recipes.Lookup(c.Keyword)
+			if r.Steps != nil {
+				r.Steps(g, x, n, c)
+			}
+		}
+	}
+	return g, g.Validate()
+}
+
+// Run deploys a plan.
+func Run(ctx context.Context, p *plan.Plan, o Options) (*Result, error) {
+	g, err := Build(p, o)
+	if err != nil {
+		return nil, err
+	}
+	t0 := time.Now()
+	steps, err := g.Run(ctx, o.Parallel, o.Events)
+	return &Result{Namespace: p.Namespace, Duration: time.Since(t0), Steps: steps}, err
+}
+
+// Summary returns the slowest steps, for timing reports.
+func Summary(r *Result, n int) string {
+	s := append([]engine.Result(nil), r.Steps...)
+	sort.Slice(s, func(i, j int) bool { return s[i].Duration > s[j].Duration })
+	if len(s) > n {
+		s = s[:n]
+	}
+	var b strings.Builder
+	for _, st := range s {
+		fmt.Fprintf(&b, "  %-40s %6.1fs %s\n", st.Step, st.Duration.Seconds(), st.Status)
+	}
+	return b.String()
+}

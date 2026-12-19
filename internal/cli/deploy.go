@@ -1,7 +1,14 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
+	"sync"
+	"time"
+
 	"fmt"
+	"github.com/zelmario/dblaunch/internal/deploy"
+	"github.com/zelmario/dblaunch/internal/engine"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -50,10 +57,11 @@ Run 'dblaunch deploy help keywords' for every keyword, and
 			if len(args) > 0 && args[0] == "help" {
 				return deployHelp(g, args[1:])
 			}
-			if _, err := buildPlan(g, args, keep, fast); err != nil {
+			p, err := buildPlan(g, args, keep, fast)
+			if err != nil {
 				return err
 			}
-			return notYet("deploy")
+			return runDeploy(g, p, keep)
 		},
 	}
 	c.Flags().BoolVar(&keep, "keep", false, "keep the existing namespace and add or update nodes")
@@ -173,4 +181,56 @@ s3=node0/bucket, server=node0:8443) wire the nodes together.
 		}
 	}
 	return nil
+}
+
+func runDeploy(g *globals, p *plan.Plan, keep bool) error {
+	t0 := time.Now()
+	var mu sync.Mutex
+	events := func(e engine.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		if g.json {
+			_ = json.NewEncoder(g.stdout).Encode(e)
+			return
+		}
+		el := time.Since(t0).Seconds()
+		switch e.Status {
+		case engine.Running:
+			if g.verbose {
+				fmt.Fprintf(g.stdout, "%6.1fs  %-40s started\n", el, e.Step)
+			}
+		case engine.Succeeded:
+			fmt.Fprintf(g.stdout, "%6.1fs  %-40s ok (%.1fs)\n", el, e.Step, e.Duration.Seconds())
+		case engine.Failed:
+			fmt.Fprintf(g.stdout, "%6.1fs  %-40s FAILED (%.1fs)\n", el, e.Step, e.Duration.Seconds())
+		case engine.Skipped:
+			if g.verbose {
+				fmt.Fprintf(g.stdout, "%6.1fs  %-40s skipped\n", el, e.Step)
+			}
+		}
+	}
+	res, err := deploy.Run(context.Background(), p, deploy.Options{
+		Scope: g.scope(), Keep: keep, Memory: g.memory, CPUs: g.cpus, Events: events,
+	})
+	if res == nil {
+		return exitf(plan.CodeError, "Error: %v", err)
+	}
+	if g.json {
+		_ = g.printJSON(map[string]any{"ok": err == nil, "namespace": res.Namespace,
+			"duration_ns": res.Duration, "error": errString(err)})
+	} else if err == nil {
+		fmt.Fprintf(g.stdout, "Deployed namespace %s in %.1fs. Open a shell with: dblaunch exec node0\n",
+			res.Namespace, res.Duration.Seconds())
+	}
+	if err != nil {
+		return exitf(plan.CodeDeployFailed, "Error: deploy failed: %v", err)
+	}
+	return nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

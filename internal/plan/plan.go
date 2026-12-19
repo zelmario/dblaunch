@@ -365,3 +365,9 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 		}
 	}
 }
+
+// Get returns an option value, or "" when it is not set.
+func (c *Component) Get(name string) string { return c.Options[name] }
+
+// Has reports whether an option or flag was set.
+func (c *Component) Has(name string) bool { _, ok := c.Options[name]; return ok }

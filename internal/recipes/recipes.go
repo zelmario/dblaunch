@@ -1,0 +1,96 @@
+// Package recipes turns each component of a plan into image contents and
+// configuration steps. Recipes are dbLaunch's own: shell and SQL run in
+// the node with docker exec, as steps of the deploy graph.
+package recipes
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zelmario/dblaunch/internal/docker"
+	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/node"
+	"github.com/zelmario/dblaunch/internal/plan"
+)
+
+// Ctx is what steps need to reach the deployment.
+type Ctx struct {
+	Plan  *plan.Plan
+	Scope docker.Scope
+}
+
+// Container returns the container name of a node.
+func (x *Ctx) Container(n string) string { return x.Scope.Container(n) }
+
+// Exec runs a script on a node.
+func (x *Ctx) Exec(ctx context.Context, n, script string) (string, error) {
+	return node.Exec(ctx, x.Container(n), script)
+}
+
+// Node returns a node of the plan by name.
+func (x *Ctx) Node(name string) *plan.Node {
+	for _, n := range x.Plan.Nodes {
+		if n.Name == name {
+			return n
+		}
+	}
+	return nil
+}
+
+// Recipe deploys one keyword on an OS node.
+type Recipe struct {
+	// Image returns what the node image needs for the component.
+	Image func(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error)
+	// Steps adds the configuration steps. Every step depends, directly
+	// or not, on BootStep(n.Name).
+	Steps func(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
+}
+
+var registry = map[string]Recipe{}
+
+func register(keyword string, r Recipe) { registry[keyword] = r }
+
+// Lookup returns the recipe of a keyword.
+func Lookup(keyword string) (Recipe, bool) {
+	r, ok := registry[keyword]
+	return r, ok
+}
+
+// BootStep is the step after which a node runs systemd and accepts exec.
+func BootStep(n string) string { return n + "/boot" }
+
+// StepID names a component step.
+func StepID(n, keyword, phase string) string { return n + "/" + keyword + "/" + phase }
+
+// sqlString quotes s as an SQL string literal.
+func sqlString(s string) string {
+	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), "'", "''") + "'"
+}
+
+// shellQuote quotes s for a POSIX shell.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// waitFor polls check every interval until it succeeds or timeout passes.
+func waitFor(ctx context.Context, timeout, interval time.Duration, check func(context.Context) (bool, string, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	last := ""
+	for {
+		ok, detail, err := check(ctx)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return nil
+		}
+		last = detail
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("not ready after %v: %s", timeout, last)
+		case <-time.After(interval):
+		}
+	}
+}
