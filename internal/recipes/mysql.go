@@ -80,19 +80,36 @@ func mysqlConfig(n *plan.Node, c *plan.Component) string {
 		// Old clients and tools still use mysql_native_password.
 		b.WriteString("loose-mysql_native_password=ON\n")
 	}
+	if c.Has("group-replication") {
+		b.WriteString(grConfig(n, c, v))
+	}
 	return b.String()
 }
 
 func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+	if isRouterNode(c) {
+		routerSteps(g, x, n, c)
+		return
+	}
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, mysqlConfigureScript(n, c, pass))
+			script := mysqlConfigureScript(n, c, pass)
+			if c.Has("group-replication") {
+				script = grFillConfig(script, x, n, c)
+			}
+			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})
+	if c.Has("group-replication") {
+		if c.Get("start-db") != "0" {
+			grSteps(g, x, n, c)
+		}
+		return
+	}
 	src := c.Get("master")
 	if src == "" {
 		return
@@ -279,6 +296,9 @@ func mysqlVerifyReplication(ctx context.Context, x *Ctx, src, replica string) er
 }
 
 func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	if isRouterNode(c) {
+		return routerChecks(x, n, c)
+	}
 	if c.Get("start-db") == "0" {
 		return nil
 	}
@@ -289,6 +309,9 @@ func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			return err
 		},
 	}}
+	if c.Has("group-replication") {
+		return append(checks, grChecks(x, n, c)...)
+	}
 	src := c.Get("master")
 	if src == "" {
 		return checks

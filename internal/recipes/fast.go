@@ -16,6 +16,9 @@ import (
 type FastRecipe struct {
 	// Image is the default repository; the tag comes from the version.
 	Image string
+	// DefaultTag is the tag of an unpinned keyword the catalogue does
+	// not know; "latest" when empty.
+	DefaultTag string
 	// Run returns the container's environment, extra docker run
 	// arguments, and the command (after the image).
 	Run func(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []string)
@@ -57,7 +60,13 @@ func ImageRef(r FastRecipe, c *plan.Component, defaultTag string) string {
 		if strings.Contains(c.Image, ":") || strings.Contains(c.Image, "@") {
 			return c.Image
 		}
+		if defaultTag == "" {
+			defaultTag = r.DefaultTag
+		}
 		return c.Image + ":" + tagFor(c, defaultTag)
+	}
+	if defaultTag == "" {
+		defaultTag = r.DefaultTag
 	}
 	return r.Image + ":" + tagFor(c, defaultTag)
 }
@@ -80,6 +89,8 @@ func init() {
 	my := mysql
 	my.Image = "container-registry.oracle.com/mysql/community-server"
 	registerFast("mysql", my)
+	registerFast("mariadb", FastRecipe{Image: "mariadb", Run: mariadbFastRun, Steps: mariadbFastSteps,
+		Checks: mariadbChecks, Prepare: mariadbPrepare})
 
 	pg := FastRecipe{Run: pgFastRun, StartAfter: pgFastStartAfter, Steps: pgFastSteps, Checks: pgFastChecks}
 	pg.Image = "postgres"
@@ -172,6 +183,69 @@ chmod 600 /root/.my.cnf
 		Run: func(ctx context.Context) error {
 			return mysqlReplicate(ctx, x, n.Name, src, c, c.Get("user"), pass)
 		},
+	})
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
+		Run: func(ctx context.Context) error { return mysqlVerifyReplication(ctx, x, src, n.Name) },
+	})
+}
+
+// ---- MariaDB ----
+
+func mariadbPrepare(c *plan.Component) *Prepare {
+	pass := c.Get("password")
+	return &Prepare{
+		Dir: mysqlDataDir, Owner: "mysql",
+		Env:   []string{"MARIADB_ROOT_PASSWORD=" + pass, "MARIADB_ROOT_HOST=%"},
+		Cmd:   []string{"--datadir=" + mysqlDataDir},
+		Ready: "c=mariadb; command -v mariadb >/dev/null || c=mysql; MYSQL_PWD=" + shellQuote(pass) + " $c -h127.0.0.1 -uroot -N -e 'SELECT 1' >/dev/null 2>&1",
+	}
+}
+
+func mariadbFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []string) {
+	env = []string{"MARIADB_ROOT_PASSWORD=" + c.Get("password"), "MARIADB_ROOT_HOST=%"}
+	cmd = []string{
+		"--datadir=" + mysqlDataDir,
+		fmt.Sprintf("--server-id=%d", n.Index+1), "--report-host=" + n.Name, "--log-bin=mysqld-bin",
+		"--log-slave-updates=ON", "--binlog-format=ROW", "--innodb-buffer-pool-size=512M",
+	}
+	return env, nil, cmd
+}
+
+func mariadbFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+	user, pass := c.Get("user"), c.Get("password")
+	configure := StepID(n.Name, c.Keyword, "configure")
+	g.Add(engine.Step{
+		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 5 * time.Minute,
+		Run: func(ctx context.Context) error {
+			// Recent images ship only the mariadb client names: mysql keeps
+			// working for users and scripts that call it.
+			script := mariadbClientNames + fmt.Sprintf(`export MYSQL_PWD=%[1]s
+ok=0
+for i in $(seq 1 3000); do mysql -h127.0.0.1 -uroot -N -e 'SELECT 1' >/dev/null 2>&1 && { ok=1; break; }; sleep 0.1; done
+[ $ok = 1 ] || { echo "MariaDB did not accept connections"; exit 1; }
+printf '[client]\nuser=root\npassword=%%s\n' %[2]s > /root/.my.cnf
+chmod 600 /root/.my.cnf
+`, shellQuote(pass), shellQuote(`"`+pass+`"`))
+			_, err := x.Exec(ctx, n.Name, script)
+			return err
+		},
+	})
+	src := c.Get("master")
+	if src == "" {
+		return
+	}
+	srcComp := componentOf(x.Node(src), isMariaDB)
+	if srcComp == nil {
+		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "replicate"), Node: n.Name, Deps: []string{configure},
+			Run: func(context.Context) error { return fmt.Errorf("%s runs no MariaDB server to replicate from", src) }})
+		return
+	}
+	replicate := StepID(n.Name, c.Keyword, "replicate")
+	g.Add(engine.Step{
+		ID: replicate, Node: n.Name, Timeout: 2 * time.Minute,
+		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
+		Run:  func(ctx context.Context) error { return mariadbReplicate(ctx, x, n.Name, src, c, user, pass) },
 	})
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
