@@ -1,122 +1,103 @@
-# dbLaunch compatibility contract
+# dbLaunch interface contract
 
-This is the user-visible contract dbLaunch keeps with anydbver v0.1.58 (commit `4ed34c7`). A script, a user or the anydbver agent skill must not be able to tell the two tools apart, apart from the binary name and the deviations listed in section 10.
+dbLaunch is a new tool that speaks anydbver's command syntax (decision of 2026-12-18, see `CLAUDE.md`). This file defines what that means: what a user or an agent types, what it means, and what the resulting environment must deliver. Everything not listed here is dbLaunch's own design.
 
-Each item here is verifiable. The code reference for each item is in the numbered "Contract items" list of the analysis note named in brackets, for example **[01 #23]** is item 23 of `docs/analysis/01-cli-dsl.md`. Those notes cite `path:line` in anydbver for every item.
+References in brackets point at the numbered "Contract items" of the anydbver analysis notes, for example **[01 #23]** is item 23 of `docs/analysis/01-cli-dsl.md`. They say where anydbver defines the behaviour. They describe what to support, not code to port.
 
-Notation:
+## 1. Same syntax, same meaning
 
-- `<bin>` is `anydbver` for anydbver and `dblaunch` for dbLaunch.
-- "Identical" means byte for byte after replacing `anydbver` with `dblaunch` in command names, and after stripping log timestamps.
+### 1.1 Commands and flags
 
-## 1. CLI surface
+Every anydbver command, subcommand, positional argument and flag (long and short) is accepted with the same meaning **[01 #1]**, **[01 #2]**:
 
-1. The command tree, positional arguments, argument validators, flags (long, short, type, default, help text) and hidden commands are those of Appendix A of `01-cli-dsl.md` **[01 #1]**. Commands: `deploy` (`--keep`, `deploy help …`), `destroy` (`--remove-cache`), `list`, `exec`, `shell`, `namespace create|list|delete`, `container create|list`, `update [program]`, `versions` (`--os`, `--arch`, `--latest`, `--all`, `--json`), `test` (`--skip-os`, `--registry-cache`), `playbook`, `everest`, and the hidden `chaos` tree **[01 #1]**, **[06 #18]**.
-2. Global persistent flags `-p/--provider`, `-n/--namespace`, `-m/--memory`, `--cpus`, `--verbose`. `-v/--version` prints `<bin> version ` then `Version:`, `Build:`, `Commit:` lines (format only, values differ) **[01 #2]**.
-3. `list --help` shows the usage of `container list`, because both share one command object **[01 #3]**.
-4. Cobra errors print `Error: <msg>` and the usage on stderr, `<msg>` on stdout, and exit 1 **[01 #4]**.
-5. Every log line goes to stdout with a `YYYY/MM/DD HH:MM:SS ` local-time prefix **[01 #5]**.
-6. Every command creates the config if missing, downloads a missing version DB, and prints the version-mismatch messages, see open decision D3 **[01 #6]**.
-7. Shell completion completes the first deploy argument from the keyword union, and `<alias>:` options from `ansible_arguments` **[01 #7]**.
+- `deploy` (`--keep`), `deploy help`, `deploy help keywords`, `deploy help <keyword>`
+- `destroy` (`--remove-cache`), `list`, `exec [node] [-- cmd]`, `shell`
+- `namespace create|list|delete`, `container create|list`
+- `update [program]`, `versions [software]` (`--os`, `--arch`, `--latest`, `--all`, `--json`)
+- `test <pattern|all|list>` (`--skip-os`, `--registry-cache`), `playbook`, `everest`, `chaos …`
+- Global flags `-p/--provider`, `-n/--namespace`, `-m/--memory`, `--cpus`, `--verbose`, `-v/--version`
 
-## 2. Deploy DSL
+dbLaunch may add commands and flags (`plan`, `verify`, `--fast`, `--json` everywhere, `mcp`). It never changes the meaning of an existing one.
 
-1. Node tokens are tokens starting with `node`. Tokens before the first node token belong to `node0`. Nodes deploy as `node<integer>` in ascending order **[01 #8]**.
-2. `default` as an option value means `node0` **[01 #9]**.
-3. `deploy` with no tokens destroys the namespace and creates one empty el8 `node0` **[01 #10]**.
-4. `kw,opt…` with no `:` before the first comma reads as `kw:opt…` **[01 #11]**.
-5. Keyword aliases come from `keyword_aliases` (case-sensitive, `ORDER BY 1 LIMIT 1`). Option aliases come from `subcmd_aliases` and apply to every keyword (`primary` to `master`) **[01 #12]**, **[07 #7]**.
-6. The first comma element is the version when `IsDeploymentVersion` holds, otherwise the version is `latest` **[01 #13]**, **[07 #8]**.
-7. `mongos-shard`, `mongos-cfg`, `haproxy-pg`, `haproxy-patroni`, `haproxy-galera` and `pgbouncer` keep the whole rest of the token as `version` **[01 #14]**.
-8. `pmm-server` and `coroot-server` always behave as `docker-image` **[01 #15]**.
-9. `os:<v>` sets the node OS. `docker-image`, `k3d`, `provider:kubectl` and any `*-operator` keyword switch the node provider **[01 #16]**.
-10. `expose=<p>` on an OS keyword publishes `-p <p>` on the node, last one wins **[01 #17]**.
-11. Options become parameters exactly as the `ExecuteQueries` SQL resolves them: `always_add`, user value over default, an empty flag takes the default, `version_filter` LIKE on the option value or the version, highest `orderno` per parameter **[01 #18]**, **[07 #6]**.
-12. Unpinned and `latest` keywords resolve through `version_series` and log `<kw>: no version given, deploying <s> (newest <LTS|GA> series)` once per keyword **[01 #19]**, **[07 #9]**. The OS filter is a deviation, see 10.
-13. `percona-proxysql:<prefix>` and `percona-orchestrator:<prefix>` resolve to the newest matching release for the node OS and arch, logged as `<kw> <v> resolves to <best>` **[01 #21]**, **[07 #10]**.
-14. `nodeN` references in option values resolve to IPs and URLs as in section 2.5 of `01-cli-dsl.md`: plain IPs, the PMM URL with `admin:verysecretpassword1%5E`, the MinIO URL by container name on port 9000, node lists for mongos, haproxy and pgbouncer **[01 #22]**, **[02 #13]**.
+### 1.2 The deploy DSL
 
-## 3. Validation and exit codes
+The deploy language is the one users already type. All of these keep their meaning **[01 #8-22]**:
 
-1. Validation order: keywords (all errors reported, exit 6), then single quotes and options (all errors, exit 8), then versions (first error, exit 7). All of it happens before the implicit destroy, with the exact messages of section 3.1 of `01-cli-dsl.md` **[01 #23]**, **[07 #11]**.
-2. Valid options per keyword are the table rows plus `version` and `expose` **[01 #24]**.
-3. Suggestions use byte-wise Levenshtein distance of at most 3 over the same candidate sets **[01 #25]**. Ties are broken deterministically, see 10.
-4. Exit codes: 0 success, 1 cobra and fatal errors, 2 Docker permission denied (with the exact message), 4 deploy or operator failure (`ANSIBLE_PROBLEM`), 5 docker-image mixed with other keywords on one node, 6 unknown keyword, 7 unknown version, 8 unknown option. `exec` returns the remote exit code **[01 #27]**, **[02 #24]**.
+1. Node tokens `node0`, `node1`, … Tokens before the first node token belong to `node0`.
+2. `keyword:version,option=value,flag`, and the `keyword,option` form when no version is given.
+3. Keyword aliases (`ps`, `pxc`, `psmdb`, `pg`, `ppg`, `pbm`, `pmm`, `k8s-pg`, …) and the option alias `primary` for `master`. The full list is in `docs/PARITY_SEED.md`.
+4. `os:<name>` per node, `provider:kubectl`, `docker-image[=image[:tag]]`, `expose=<port>`, `cpus=`.
+5. `k3d` and any `*-operator` keyword make the node a Kubernetes node.
+6. Node-list keywords: `mongos-cfg:rs/nodes`, `mongos-shard:rs/nodes,…`, `haproxy-pg:nodes`, `haproxy-patroni:nodes`, `haproxy-galera:nodes`, `pgbouncer:nodes`.
+7. `nodeN` and `default` (as an option value) reference other nodes: `master=node0`, `s3=node0/bucket`, `server=node0:8443`, `source=node0`, `mysql=node0`, `kerberos-server=node2`, `ldap-master:node1`.
+8. Every keyword and option in `docs/PARITY_SEED.md`, with the same defaults: for example `ps` user `root` with password `verysecretpassword1^`, `psmdb` user `dba` with password `secret`, MinIO bucket `backup`, `cluster1` as the default cluster name.
+9. Unpinned and `latest` versions deploy the newest LTS series, else the newest GA series, that exists for the node OS and arch. A version prefix such as `8.4` deploys the newest matching release, and `8.4.1` never matches `8.4.13`.
+10. The default OS is el8.
 
-## 4. Environment variables
+### 1.3 Validation and exit codes
 
-1. Read with the same names and meanings: `ANYDBVER_NO_CACHE_IMAGES`, `ANYDBVER_NO_RPM_CACHE`, `ANYDBVER_NO_DNF_SEED`, `ANYDBVER_PROGRESS_INTERVAL`, `ANYDBVER_TC_IMAGE`, `ANYDBVER_PING_IMAGE`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `USER` **[01 #39]**, **[02 #22]**. The three cache switches control dbLaunch's image cache (section 9).
+1. Everything that can be checked is checked before anything is destroyed or created: keywords, options, versions per OS and arch, node references, OS support for each keyword, option combinations, and docker-image mixed with other keywords on one node.
+2. Exit codes keep their numbers **[01 #27]**: 0 success, 1 usage or internal error, 2 Docker not usable by this user, 3 backend problem, 4 deploy failed, 5 docker-image mixed with other keywords on one node, 6 unknown keyword, 7 unknown or unavailable version, 8 unknown option or unsupported combination. `exec` returns the remote exit code.
+3. Unknown keywords and options get a "did you mean" suggestion, chosen deterministically.
+4. Message text is dbLaunch's own.
 
-## 5. Shared state on the host
+## 2. What a deploy must deliver
 
-1. Config lookup: `./.anydbver`, else `$XDG_CONFIG_HOME/anydbver/config`, created with `PROVIDER=docker`. The user name comes from the first `PROFILE=` or `LXD_PROFILE=`, else `$USER`, else `anydbver` **[01 #30]**.
-2. Version DB `anydbver_version.db` next to the config, `secret/` next to it, cache in `$XDG_CACHE_HOME/anydbver` **[01 #31]**, **[07 #1]**. dbLaunch reads the same schema unchanged (24 tables) **[07 #2]**.
-3. `update` replaces the DB from the anydbver SQL dump; `update <program>` refreshes rows from `download_sites` **[01 #32]**, **[07 #3]**, **[07 #4]**. Source URL: open decision D3.
-4. Names: container `[<ns>-]<user>-<node>`, network `[<ns>-]<user>-anydbver`, dots to dashes, k3d cluster names shortened to 32 characters with the 25+6 hash rule **[01 #33]**.
-5. `list`, `namespace list`, `destroy` and `namespace delete` find objects by network membership and name suffix **[01 #34]**, so each tool lists, enters and destroys the other's environments.
-6. Destroy order: k3d clusters on the network, NFS lazy unmount, unpause, chaos helpers, `docker rm -f -v`, network removal, inventory and chaos state removal **[02 #2]**, **[06 #19]**.
-7. The SSH key pair `secret/id_rsa{,.pub}` is created once and installed on every node; nodes SSH to each other as root with it **[02 #12]**, **[02 #28]**.
-8. MongoDB keyfiles `secret/<cluster>-keyfile`, `<rs>-keyfile`, `<rs>-keyfile-docker` (uid 1001) **[02 #11]**, **[05 #7]**. Sharing one keyfile across namespaces is a deviation, see 10.
+A deploy succeeds only when the environment works. `verify` checks each item below, and the harness runs `verify` on every case.
 
-## 6. Deploy sequence
+### 2.1 Every node
 
-1. Validate, then destroy the namespace unless `--keep` **[02 #1]**.
-2. Order as anydbver really does it: k3d clusters, OS containers, docker-image containers and operators in node order, ClickHouse wait, docker-image setup in node order, OS node configuration, Coroot registration **[06 #7]**, **[02 #15]**, **[02 #19]**. dbLaunch may overlap independent work, as long as every node's dependencies are ready before it uses them and the end state is the same.
-3. A node listed without keywords gets a container and no configuration **[02 #10]**.
-4. "no traditional installations with systemd, skipping ansible" is printed when no OS node has keywords **[02 #16]**.
-5. Final success and failure messages, and the exit codes of 3.4. Progress lines: open decision D6.
+1. One container per node, reachable by `dblaunch exec nodeN`. Its hostname is `nodeN`, and other nodes in the namespace resolve that name.
+2. Without `--fast` or `docker-image`: a real OS (`os:` value) with systemd as PID 1, packages from the vendor repository at the requested version, and services managed by systemd.
+3. Inside a node, the root user can run the database client without a password (`mysql`, `psql`, `mongosh`, `clickhouse-client`) **[07 #17]**.
+4. Default credentials and ports as in 1.2 item 8, so the commands in support notes keep working.
 
-## 7. OS node state after a deploy
+### 2.2 Products
 
-1. Container: image per `os:` value, hostname `nodeN`, the `docker run` flags, mounts and capabilities of section 1.4 of `02-deploy-engine.md` (privileged, `--cgroupns=host`, tmpfs `/tmp`, `/run`, `/run/lock`, `/vagrant/secret`, `/nfs`, `/sys/fs/cgroup`), `--memory` and `--cpus` **[02 #4]**, **[02 #5]**, **[02 #7]**, **[02 #27]**. Base image source: open decision D1.
-2. systemd as PID 1, sshd and `rc-local` enabled, EPEL on el8, `yq` on EL and SLES **[02 #29]**.
-3. Common preamble state: `sudo`, `iproute`, newest `ca-certificates` on EL, `/vagrant/{tools,configs,Docker/tools}`, `alias ll` in `/root/.bash_profile`, `percona-release` where a Percona product is installed **[02 #17]**, **[03 #28]**, **[05 #27]**, **[05 #28]**.
-4. Packages: the version row is chosen by the role query (`version LIKE`, OS, arch, numeric order, `LIMIT 1`). The package list, repository, repo file, enable string, unit and config file come from that row **[07 #12]**, **[07 #13]**. The separator in the LIKE is a deviation, see 10.
-5. Per-keyword state, as listed in the contract items of the family notes:
-   - MySQL family: users, grants, `/root/.my.cnf`, CNF append, `server_id` from the IP, replication, GR, router, PXC, MariaDB, ProxySQL, Orchestrator, sysbench, HAProxy **[03 #1-28]**.
-   - PostgreSQL family: repos, data and config paths, units, `pg_hba.conf`, `/root/.pgpass`, streaming and logical replication, TDE, Vault, clustercheck, repmgr, pgBackRest (stanza `db`), Patroni, Barman, pgbouncer, HAProxy, PMM, Kerberos **[04 #1-29]**.
-   - MongoDB and others: `mongod.conf`, user `dba`, shell rc files, keyfiles, replica sets, sharding, PBM, mongot, PMM client, LDAP, Kerberos, NFS, OS MinIO, ClickHouse **[05 #1-28]**.
-6. State that the built-in checks and the skill rely on: password-less `mysql` and `psql` as root inside nodes, `/usr/local/bin/run_sysbench.sh`, HAProxy stats on 8404, pgbouncer on 6432, mongot health on 8080, `pbm status` in a login shell **[07 #17]**.
+The products and options that must deploy are the node keywords and Kubernetes keywords in `docs/PARITY_SEED.md`. The family notes list what anydbver configures for each one: users, grants, replication, plugins and services **[03]**, **[04]**, **[05]**, **[06]**. dbLaunch delivers the same function, configured its own way.
 
-## 8. Query command output
+### 2.3 Cross-node integrations
 
-1. `list`, `namespace list` and `container list` formats **[01 #34]**.
-2. `versions`: overview, detail, `--latest`, `--all`, `--json`, `--os`, `--arch`, byte for byte, including the U+2014 character in the detail header, the two-space `tip: deploy with  <kw>:<v>` lines and `null` for empty JSON lists **[01 #28]**, **[01 #29]**, **[07 #14]**.
-3. `deploy help`, `deploy help <kw>`, `deploy help keywords`, exit 0, before any validation **[01 #38]**, **[07 #15]**.
-4. `test list` prints `Test {id:<n> name:<name> cmd:<cmd>}` per test. `test <pattern>` filters with SQL `LIKE`, rewrites `./anydbver` and `anydbver ssh`, and prints `SKIPPED`, `FAILED`, `DEPLOYED`, `PASSED`, `test case FAILED`, with logs in `$XDG_CACHE_HOME/anydbver/test_results/` **[01 #37]**, **[07 #16]**.
-5. `exec` defaults to `node0` and `/bin/bash --login`, and uses `-it` only when stdin is a terminal **[01 #35]**.
+Each row needs a `verify` check and a harness case.
 
-## 9. docker-image and kubectl providers
+| From (keyword, option) | To | Works when |
+|---|---|---|
+| MySQL family `master=` | source | replica running, GTID auto-position (or position with `nogtid`) |
+| `group-replication`, `master=` | GR primary | every member ONLINE |
+| `mysql-router`, `master=` | GR primary | router ports 6446 and 6447 route to the cluster |
+| `pxc` / `mariadb` `galera,master=` | donor | `wsrep_cluster_size` equals the member count |
+| `percona-proxysql` `master=` | MySQL, PXC or GR nodes | hostgroups list the backends, queries route |
+| `percona-orchestrator` `master=` | MySQL nodes | the cluster topology is discovered |
+| `sysbench` `mysql=`, `port=`, `oltprw` | MySQL node or router | `sbtest` prepared, run script present |
+| `pg` / `ppg` `master=` (`wal=logical`) | primary | streaming replica (or subscription) active |
+| `repmgr` | PG primary | `repmgr cluster show` lists every node running |
+| `patroni` `master=`, `standby=` | etcd and leader, other cluster | one leader, replicas running, standby leader follows |
+| `pgbackrest` `s3=`, `repo=` | MinIO node, repo path | stanza created, a backup completes |
+| `barman` `source=` (`method=`) | PG node | `barman check` passes, a backup completes |
+| `haproxy-pg`, `haproxy-patroni`, `haproxy-galera` | listed nodes | backends healthy, writes reach the primary |
+| `pgbouncer:nodes` | PG nodes | pooled connections reach PostgreSQL on 6432 |
+| `psmdb` / `mongodb` `replica-set`, `master=` | primary | every member in the replica set |
+| `mongos-cfg`, `mongos-shard` | config and shard sets | `sh.status()` lists every shard |
+| `pbm` `s3=` | MinIO node | `pbm status` shows S3 storage, a backup completes |
+| `percona-search-mongodb` | local mongod | mongot health is SERVING |
+| `clickhouse` `master=` | root node | Keeper quorum, replicas listed in `system.clusters` |
+| `pmm-client` `server=nodeN[:port]` | PMM server | `pmm-admin list` shows the database service |
+| `ldap-master:nodeN` | `ldap` node | an LDAP user logs in to the database |
+| `kerberos-server=` | `kerberos` node | a Kerberos principal logs in to the database |
+| `nfs-client:server=` | `nfs-server` node | the export is mounted |
+| `coroot-client:server=` | `coroot-server` node | the database is registered |
+| `k8s-*` operators, `k8s-minio`, `k8s-pmm`, `cert-manager` | k3d cluster | the database CR is ready, backups reach MinIO when configured |
 
-1. docker-image keyword set, default images, tag resolution, `docker run` flags, credentials and per-keyword options and setup as in section 2 of `06-image-k8s-chaos.md` **[06 #1-6]**.
-2. PMM server ports, `port=` mapping, readiness and login loop **[06 #10]**. MinIO TLS by default with the cfssl helper and bucket `backup` **[06 #11]**. ClickHouse configuration and Keeper selection **[06 #12]**. Coroot containers, sidecar names and registration **[06 #13]**.
-3. Global `-m` is not applied to docker-image nodes **[06 #4]**.
-4. k3d create command line, naming, agents, `cpus=`, `registry-cache=`, 600 s timeout **[06 #14]**.
-5. Operators: the same sources, versions, CR contents, waits, MinIO and PMM wiring as `run_k8s_operator.py`, driven by the 79 `k8s_arguments` rows **[06 #15]**, **[06 #16]**, and `06b-k8s-operator-notes.md`.
-6. PMM HA port-forward and banner, Everest flow and banner **[06 #17]**.
-7. `chaos`: subcommands, flags, defaults, aliases, messages, helper names, image defaults (`gaiadocker/iproute2`, `busybox`), state file, dead-man behaviour, web UI **[06 #18]**.
+### 2.4 Mixed deploys
 
-## 10. Deviations from anydbver
+Several keywords on one node, docker-image nodes, OS nodes and k3d nodes in one deploy, any number of nodes, and a different OS per node all work together.
 
-dbLaunch fixes every anydbver bug instead of reproducing it (decision of 2026-12-18). Each fix is a deviation from the items above. The list, with locations and the fix for each, is `docs/ANYDBVER_ISSUES.md`. The harness treats a difference covered by an issue ID as expected, and only that difference.
+## 3. Not part of the contract
 
-Deviations that change items above:
+These are dbLaunch's own design and do not follow anydbver:
 
-| Contract item | anydbver behaviour | dbLaunch behaviour | Issue |
-|---|---|---|---|
-| 2.12 | Unpinned default ignores the node OS | Newest lts/ga series that exists for the node OS and arch | 1.1, 7.4 |
-| 2.12 | Comma-form tokens lose options when pinned | Options kept | 1.2 |
-| 3.1 | docker-image mixing exits 5 after destroy | Exits 5 in validation, before destroy | 1.4 |
-| 3.1 | References to undefined nodes, unknown OS, unsupported OS or option combinations fail late or never | Fail in validation, before destroy, with exit 7 (version or OS) or 8 (option) | 1.7, 1.8, 2.1, 3.10, 3.11, 5.13, 5.14, 6.1 |
-| 3.3 | Ties broken by Go map order | Lowest distance, then alphabetical | 1.5 |
-| 3.4 | docker-image setup failures exit 1 or 0 | Exit 4 | 6.8 |
-| 5.8 | One keyfile for every replica set on the host | Keyfile per namespace and cluster | 2.10 |
-| 6.2 | Containers created sequentially, in random order | Created in parallel, IPs assigned in node order | 1.5 |
-| 7.4 | `LIKE '<v>%'` matches `17.1` to `17.12` | Matches `<v>` exactly or `<v>` followed by `.` or `-` | 5.1 |
-| 7.5 | Bugs in sections 3 to 6 of the issues report | Fixed | 3.x, 4.x, 5.x, 6.x |
-| `destroy <ns>` | Argument ignored | Argument used as the namespace | 1.3 |
-| `test` | Ignores `-n`, always exits 0 | Uses `-n`, exits non-zero on failure | 7.7, 7.8 |
-
-## 11. Open decisions that affect this contract
-
-These are listed with recommendations in `docs/ANALYSIS.md` section 7: base images (D1), package freshness (D2), version DB source and version nag (D3), branding inside messages (D4), `test` and the shared test tables (D5), progress output, `playbook`, `shell` and `--verbose` (D6), unreachable features (D7), the k8s path (D8), fast mode for keywords without an image (D9), and the agent skill copy (D10).
+- All output text and formats, including `list`, `versions`, `deploy help` and progress lines. JSON output is the stable interface for scripts and agents.
+- Config, cache and secret locations, the version database and its format, environment variable names.
+- Container, network and image names on the host. dbLaunch does not list, enter or destroy anydbver environments, and the reverse.
+- Files and layout inside nodes (anydbver's `/vagrant/*` tree included), as long as section 2 holds.
+- The order and timing of deploy steps.

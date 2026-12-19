@@ -12,7 +12,9 @@ This is the Phase 0 analysis of anydbver v0.1.58 (commit `4ed34c7`), the referen
 | `06-image-k8s-chaos.md`, `06b-k8s-operator-notes.md` | docker-image provider, k3d, operators, chaos, Everest, fast-mode coverage |
 | `07-version-db-tests.md`, `deploy-corpus.txt` | Version DB, built-in tests, the docs and skill as a contract, 187 deploy commands for the parser harness |
 
-Companion documents: `docs/CONTRACT.md` (the contract), `docs/ANYDBVER_ISSUES.md` (134 issues for the anydbver maintainers, all fixed in dbLaunch) and `docs/PARITY_SEED.md` (regenerated from DB 0.1.58 by `tools/phase0/gen_parity_seed.py`).
+Companion documents: `docs/CONTRACT.md` (the interface contract), `docs/ANYDBVER_ISSUES.md` (134 issues for the anydbver maintainers, none carried into dbLaunch) and `docs/PARITY_SEED.md` (the keyword, option and version inventory, regenerated from DB 0.1.58 by `tools/phase0/gen_parity_seed.py`).
+
+**Direction.** On 2026-12-18 the maintainer decided that dbLaunch is a new tool, written from scratch, that keeps anydbver's command syntax and nothing else from it (`CLAUDE.md`). Sections 1 to 4 describe anydbver as reference. Sections 5 to 8 are the plan for dbLaunch.
 
 Method: seven parallel reads of the whole source tree (Go, SQL, playbook, roles, tools, images, docs, skill, evals). The binary ran only read-only commands, with a stubbed `docker` and a scratch config. End state was checked read-only on existing anydbver containers. No deploy was run, so items marked "code reading" still need a live check (section 8).
 
@@ -83,7 +85,7 @@ The k8s path adds 20 to 60 s per k3d cluster (sequential, during parsing), the g
 
 ## 4. Main findings
 
-1. **The external contract is large but well defined.** 39 CLI items, 29 engine items, 85 per-keyword end-state items and 19 provider items, each with a code reference. Section 4b's integration table is confirmed and extended in the family notes.
+1. **anydbver's surface is large but well catalogued.** 39 CLI items, 29 engine items, 85 per-keyword end-state items and 19 provider items, each with a code reference. They tell dbLaunch what to support. Only the syntax and its meaning are kept as a contract.
 2. **134 issues** (`docs/ANYDBVER_ISSUES.md`): 122 bugs and 12 doc mismatches. 23 bugs make a command fail or hang (S1). 63 leave a wrong or half-configured environment that reports success (S2). 36 are wrong output, exit codes or validation (S3).
 3. **Real end state depends on timing and randomness**: Go map order (IPs, suggestions), `$RANDOM` in etcd and Patroni member names, `server_id` from the IP, the Patroni leader race, replication that does not wait for the source, packages resolved against live mirrors on the deploy date. A byte-for-byte harness must normalise these, and dbLaunch removes the ones it can (section 10 of the contract).
 4. **The configure scripts need node-to-node root SSH** (galera and GR join locks, barman, Kerberos, the PXC certificate copy), so sshd and the shared key stay on every node.
@@ -92,51 +94,53 @@ The k8s path adds 20 to 60 s per k3d cluster (sequential, during parsing), the g
 7. **The agent skill documents commands that fail today** (`install`, `cache:`, `default` as a node, stanza `main`, stats on 8008, `mongo:` as a keyword). The skill is not a reliable contract source.
 8. **Fast mode is feasible for most of the catalogue.** Images exist for PXC, PBM (sidecar), mongos, ProxySQL, Orchestrator, router, pgbouncer, pgBackRest, XtraBackup and PMM client. Gaps: Patroni (no maintained standalone image), repmgr, barman, Kerberos, NFS, mydb. Versions need a mapping rule from package versions to tags (section 5.6 of `06-image-k8s-chaos.md`).
 
-## 5. Revised architecture
+## 5. Architecture
 
-The user decided on 2026-12-18 that dbLaunch shares **no code or runtime piece** with anydbver (no Ansible, roles, Go code, `run_k8s_operator.py` or caches). anydbver is reference material only. This replaces section 5.1 of the brief ("Keep"). What stays shared is what users see: the CLI, the DSL, the host paths and names, the version DB file and schema, and the node end state.
+dbLaunch is a single Go binary that talks to Docker (and k3d for Kubernetes). It shares no code, scripts, images, caches or data with anydbver.
 
 ### 5.1 Plan
 
-The DSL is parsed into a typed plan: nodes, OS, provider, components (keyword, resolved version row, parameters) and edges between nodes (`master=`, `s3=`, `server=`, node lists). Everything that can fail is checked on the plan before the destroy: keywords, options, versions per OS and arch, node references, OS support per keyword, option combinations, docker-image mixing. The plan is data, so `plan --json` and the harness parser diff come for free.
+The DSL is parsed into a typed plan: nodes, OS, provider, components (keyword, resolved version, parameters) and edges between nodes (`master=`, `s3=`, `server=`, node lists). Everything that can fail is checked on the plan before anything is destroyed: keywords, options, versions per OS and arch, node references, OS support per keyword, option combinations, docker-image mixing. The plan is data, so `plan --json` and the harness come from the same source.
 
-### 5.2 Install: layered images built in parallel
+### 5.2 Version catalogue
+
+dbLaunch needs, for each product, version, OS and arch: the vendor repository and the exact package list. anydbver keeps that in its SQLite DB. dbLaunch builds its own catalogue from the vendor repositories' metadata (dnf `repodata`, apt `Packages` indexes, vendor release feeds and registry tags for images), with a generator that runs in CI and publishes a versioned file that `dblaunch update` downloads. See D3.
+
+### 5.3 Install: layered images built in parallel
 
 Each OS node's software is a container image built with BuildKit from a generated Dockerfile:
 
 | Layer | Content | Shared by |
 |---|---|---|
-| L0 base | OS, systemd, sshd, `rc.local`, the same content as anydbver's base images (D1) | every node of that OS |
-| L1 preamble | `sudo`, `iproute`, `ca-certificates`, `/vagrant/tools`, `/vagrant/configs`, a pinned yq | every node of that OS |
-| L2 repositories | vendor repo files and enabled streams, `percona-release`, EPEL, module disables | nodes with the same products |
-| L3 packages | the exact package list of each version row, from the vendor repo | nodes with the same versions |
+| L0 base | OS, systemd, sshd, dbLaunch's node agent files | every node of that OS |
+| L1 common | `sudo`, `iproute`, `ca-certificates`, client tools, a pinned yq | every node of that OS |
+| L2 repositories | vendor repo files and enabled streams, EPEL, module disables | nodes with the same products |
+| L3 packages | the exact package list from the catalogue | nodes with the same versions |
 
-Images are tagged by a content hash of the recipe, the version row and the base digest, so identical nodes share one image and a second deploy of the same versions builds nothing. `--mount=type=cache` keeps dnf and apt downloads across builds, which replaces the Squid proxy, the dnf seed and the `docker commit` cache images. Builds for different nodes run in parallel. Package freshness: D2.
+Images are tagged by a content hash of the recipe, the catalogue entry and the base digest, so identical nodes share one image and a second deploy of the same versions builds nothing. `--mount=type=cache` keeps dnf and apt downloads across builds. Builds for different nodes run in parallel. Package freshness: D2.
 
-### 5.3 Create: parallel containers, explicit names
+### 5.4 Create: parallel containers, explicit names
 
-All containers start in parallel with the same `docker run` flags as anydbver, plus `--network-alias <node>`. IPs are assigned in node order.
+All containers start in parallel, each with `--network-alias <node>` so `nodeN` resolves on any Docker version. IPs are assigned in node order.
 
-### 5.4 Configure: an orchestrator on the host
+### 5.5 Configure: an orchestrator on the host
 
-Configuration runs as per-keyword shell recipes, embedded in the binary and executed with `docker exec`. A host-side orchestrator in Go runs them as a dependency graph: a replica's join step depends on its source's "ready" step, mongos depends on every shard's primary, PBM depends on MinIO and the replica set, pmm-client depends on the PMM server. Each step has a bounded timeout, polls at 1 s, and reports a structured error that names the node, the step and what it waited for. Galera and group replication joins stay one at a time for correctness, coordinated by the orchestrator instead of SSH lock files. sshd stays on every node for the contract and for users.
+Configuration runs as per-keyword recipes written for dbLaunch, embedded in the binary and executed with `docker exec`. A host-side orchestrator runs them as a dependency graph: a replica's join depends on its source being ready, mongos on every shard's primary, PBM on MinIO and the replica set, pmm-client on the PMM server. Each step has a bounded timeout, polls at 1 s, and fails with a structured error that names the node, the step and what it waited for. Galera and group replication joins run one at a time, coordinated by the orchestrator. Nodes need no SSH between them. Whether nodes still run sshd for users is D12.
 
-### 5.5 Other providers
+### 5.6 Other providers
 
-- **docker-image and fast mode**: reimplemented in Go on the same plan and orchestrator, so image nodes, OS nodes and their wiring share one engine. `--fast` sets docker-image on every node.
-- **kubectl**: k3d through its CLI. The operator flows of `run_k8s_operator.py` are reimplemented in Go with the same sources, CR edits and waits (D8). Operator manifests are fetched with one shallow fetch of the release tag.
+- **docker-image and fast mode**: the same plan and orchestrator, with image nodes instead of OS nodes. `--fast` sets docker-image on every node.
+- **kubectl**: k3d through its CLI, and the operator flows (cert-manager, MinIO, PMM, the Percona, CloudNativePG and Crunchy operators) written in Go. Operator manifests come from one shallow fetch of the release tag. See D8.
 
-### 5.6 Agent-facing design (from Phase 2)
+### 5.7 Agent-facing design (from Phase 2)
 
-The user decided on 2026-12-18 that agent features are designed in from Phase 2. They are additive, no existing output changes:
-
-- `--json` on `list`, `deploy`, `versions` and the other query commands: nodes, IPs, ports, credentials and resolved versions.
+- `--json` on every query command and on `deploy`: nodes, IPs, ports, credentials and resolved versions.
 - `plan`: resolve a deploy command without creating anything.
-- `verify`: run the integration checks of every node and edge (replica running, `pbm status` shows S3, `pmm-admin list` shows the service, `patronictl list` shows one leader). These same checks are the harness's integration cases.
-- Structured errors per node and step.
+- `verify`: run the checks of every node and edge (contract section 2). The harness runs the same checks.
+- Structured errors per node and step, and a structured event stream for progress.
 - An MCP server over these operations, once the engine exists.
 
-### 5.7 Speed targets for Phase 2
+### 5.8 Speed targets for Phase 2
 
 These are targets to measure against, not results. With images already built (second deploy of the same versions):
 
@@ -148,39 +152,39 @@ These are targets to measure against, not results. With images already built (se
 | PXC 3 nodes | 200 s | 60 s (bound by SST) |
 | Same deploys with `--fast` | | 10 s |
 
-A first deploy still pays the package download once, in parallel across nodes. Published prebuilt images for the newest versions would remove that too (optional, needs a registry).
+A first deploy still pays the package download once, in parallel across nodes. Published prebuilt images for the newest versions would remove that too (D13).
 
-## 6. Revised phases
+## 6. Phases
 
-| Phase | Change from the brief |
+| Phase | Content |
 |---|---|
-| 0 | Done: this document, the contract, the issues report and the regenerated parity seed. |
-| 1 | CLI, parser, validation (including the new early checks), host commands, `plan` and `--json` for query commands, and the harness (CLI and parser diffs against the 187-command corpus). Written from scratch, not ported. |
-| 2 | Engine: layered images, parallel create, orchestrator, `verify`, structured errors. Targets: Percona Server async replication on el8, a 3-node PSMDB replica set on **el9** (MongoDB has no Debian rows), PostgreSQL primary and replica on el9. Timings against anydbver on the same machine. |
-| 3 | Every OS keyword by family, each with its harness results on every OS the version DB supports for it. |
-| 4 | docker-image provider and kubectl provider (operators reimplemented in Go, D8). |
-| 4b | Fast mode and its coverage table. |
-| 5 | Release: docs and the skill (with the fixes of issues section 8, D10), MCP server, binaries for linux and darwin on amd64 and arm64. |
+| 0 | Done: analysis of anydbver, interface contract, issues report, inventory. |
+| 1 | CLI with anydbver's syntax, DSL parser, validation, `plan`, `--json`, the version catalogue generator, host commands (`list`, `exec`, `destroy`, `namespace`). Parser tests over the 187-command corpus in `docs/analysis/deploy-corpus.txt`. |
+| 2 | Engine: layered images, parallel create, orchestrator, `verify`, structured errors. Targets: Percona Server async replication on el8, a 3-node PSMDB replica set on el9, PostgreSQL primary and replica on el9. Timings against anydbver on the same machine. |
+| 3 | Every OS keyword by family, each with `verify` checks and tests on every OS the catalogue supports for it. |
+| 4 | docker-image provider and Kubernetes (k3d and operators). |
+| 4b | Fast mode for every keyword with a usable image. |
+| 5 | Release: docs, a new agent skill, MCP server, binaries for linux and darwin on amd64 and arm64. |
 
-## 7. Decisions needed
+## 7. Decisions
+
+Settled by the 2026-12-18 direction: dbLaunch builds its own base images, uses `dblaunch` in all output, has its own config, cache and secret paths, its own version catalogue, its own tests and output formats, does not port the 70 features anydbver cannot reach, and ships a new agent skill.
+
+Still open:
 
 | # | Question | Recommendation |
 |---|---|---|
-| D1 | Base images. anydbver's `zelmar/*-sshd-systemd:0.1.23` were overwritten in place and the Dockerfiles no longer reproduce them. Use them pinned by digest, or build dbLaunch's own base images with the same content? | Build dbLaunch's own, from `images-build` as a specification, pinned by digest and published under a dbLaunch name. The harness compares node content, not the image name. |
-| D2 | Package freshness. anydbver resolves dependencies and `ca-certificates` against live mirrors on every deploy (except with a cache image). A cached L2/L3 layer freezes them. | Accept frozen layers, rebuild them when the version DB changes, after 7 days, or with a `--refresh` flag. |
-| D3 | Version DB source and the version nag. dbLaunch shares `anydbver_version.db`. `update` fetches anydbver's master SQL, and every command compares the binary version with the `anydbver` row. | Keep the same file and URL while anydbver's schema is the reference. Compare dbLaunch's version against a `dblaunch` row when present, and print no nag otherwise. |
-| D4 | Branding inside messages (`Run 'anydbver update'`, `anydbver help`, release URLs). | `dblaunch` everywhere in dbLaunch's own output, help included. |
-| D5 | `test` and the shared test tables. Tests call `anydbver` from `PATH`, and 20 need fixes. | `dblaunch test` runs the running binary. Fixed and new cases live in the dbLaunch harness, not in the shared DB, so anydbver users are not affected by an `update`. |
-| D6 | Output with no Ansible: progress lines, `playbook`, `shell`, `--verbose`. | Keep final messages and exit codes identical, new progress lines. `playbook` re-runs the configure graph of the namespace. `shell` opens a tools container with kubectl and helm. `--verbose` prints every recipe step and its output. |
-| D7 | The 70 unreachable `extra_*` features (NDB, Vault, Samba AD, Odyssey, WAL-G, pgpool and more). | Do not port them. No CLI input reaches them today. |
-| D8 | The k8s path. "Nothing from anydbver" includes `run_k8s_operator.py`. Reimplementing it is about 2,800 lines of behaviour plus 29 bugs. | Reimplement in Go in Phase 4. If k8s is needed earlier, say so and it moves up. |
-| D9 | Keywords with no image under `--fast` (Patroni, repmgr, barman, Kerberos, NFS, mydb). | Exit 8 before creating anything, naming the keyword, as the brief says. |
-| D10 | The agent skill documents commands that fail. | Copy it in Phase 5 with the fixes from issues section 8, not with the errors. |
-| D11 | Live verification. About 15 findings come from code reading (Debian streaming replicas, MongoDB Community sharding, Barman templates, ProxySQL client package, `mysql:9.7,mysql-router`, PS 5.5, LDAP on el8). Baseline timings on this host are also missing. | Allow anydbver deploys in a dedicated namespace (`-n dblp0`), never the default one, never `anydbver test` (it ignores `-n`). |
+| D2 | Package freshness. Cached image layers freeze dependency versions at build time. | Rebuild a layer when its catalogue entry changes, after 7 days, or with `--refresh`. |
+| D3 | Version catalogue. Building it from vendor repository metadata is new work, but it is the only option with nothing from anydbver. | A generator in this repo, run in CI, publishing a versioned catalogue file that `dblaunch update` downloads. |
+| D8 | Kubernetes operators are about 2,800 lines of behaviour in anydbver. | Phase 4, unless you need k8s earlier. |
+| D9 | `--fast` with a keyword that has no image (Patroni, repmgr, barman, Kerberos, NFS, mydb). | Exit 8 before creating anything, naming the keyword. |
+| D11 | Live measurements of anydbver for the baseline timings, and to confirm about 15 findings made by reading code. | Run anydbver in a dedicated namespace (`-n dblp0`), never the default one, never `anydbver test` (it ignores `-n`). |
+| D12 | sshd on OS nodes. dbLaunch does not need it. Users may expect `ssh` between nodes for their own tests. | Keep sshd running, with a per-namespace key. |
+| D13 | Prebuilt images in a registry, so a first deploy skips the package install too. | Later, after Phase 3, if there is a registry to publish to. |
+| D14 | Environment variables. anydbver's `ANYDBVER_*` switches control its caches, which dbLaunch does not have. | Ignore them, and use `DBLAUNCH_*` names for dbLaunch's own switches. |
 
 ## 8. Risks
 
-- **Scope.** Rewriting everything from scratch, including the operator flows, is the largest cost. The analysis notes are the specification, but each keyword still needs its harness case on every supported OS.
-- **Moving vendor repositories.** Package versions and dependencies change under both tools. The harness must run both tools on the same day, or compare against recorded snapshots.
+- **Scope.** Everything is written from scratch: catalogue, recipes for every keyword and OS, docker-image, operators. The analysis notes are the specification, and every keyword still needs `verify` checks on every supported OS.
+- **Moving vendor repositories.** Versions and dependencies change under both tools. The catalogue generator and the tests must run regularly.
 - **Docker and BuildKit versions.** Layered builds need BuildKit (Docker 23+). The network alias removes the dependency on Docker 29's DNS behaviour.
-- **Shared host state.** Both tools write the same `secret/` and cache directories. dbLaunch must not break anydbver's files there (keyfiles, inventories, cache images).

@@ -1,29 +1,33 @@
 # dbLaunch
 
-dbLaunch is a drop-in successor to [anydbver](https://github.com/zelmario/anydbver): the same CLI, the same deploy DSL, the same environments, under a new binary name, and much faster inside. The full brief is in `docs/BRIEF.md`. Read it before doing anything.
+dbLaunch builds throwaway, multi-node database environments for reproducing bugs and support tickets, fast. It is a new tool, written from scratch. It takes over from [anydbver](https://github.com/zelmario/anydbver) by speaking the same command syntax, so users and agents do not have to relearn anything. Inside it shares nothing with anydbver.
 
 > The project is named **dbLaunch**. The binary is `dblaunch` (lowercase), and that is how it appears in commands, paths and code.
 
+Direction decided by the maintainer on 2026-12-18. It replaces the "drop-in, byte-identical" goal of the original brief. Where `docs/BRIEF.md` disagrees with this file, this file wins.
+
 ## Non-negotiable rules
 
-1. **Behaviour identical to anydbver.** Apart from the binary name, no user or agent skill may notice a difference: commands, flags, help, the DSL, exit codes, environment variables, files and names on the host, and the state of every node after a deploy. The contract is `docs/CONTRACT.md`. Never change it to make the implementation easier. If something cannot be identical, stop and ask.
-   **Exception, bugs:** everything anydbver does wrong (crashes, silent no-ops, wrong defaults, broken wiring, wrong exit codes on failure) is fixed in dbLaunch, not reproduced. Each fix is a documented deviation: listed in `docs/ANYDBVER_ISSUES.md` (the report for the anydbver developer) and in the deviations section of `docs/CONTRACT.md`, and the harness treats it as an expected difference. Intentional behaviour that merely looks odd is not a bug: when in doubt, ask.
-2. **100% OS and package fidelity.** Every node is a real OS container with systemd. Packages are installed by that OS's package manager from the real vendor repositories, at the exact versions the version database resolves. Never swap an OS node for an official database image unless the user asked for `docker-image` (as in anydbver) or `--fast`.
-3. **Everything anydbver deploys, dbLaunch deploys.** Every keyword, option, provider and topology, including mixed providers in one deploy and all cross-node wiring (replication, PBM/pgBackRest to MinIO, PMM client to PMM server, proxies, LDAP/Kerberos, Coroot…). Each node gets its own OS, everything installed, then wired to the others, in the same order as anydbver (docker-image nodes first, then OS nodes, then post-deploy wiring). See `docs/BRIEF.md` section 4b. A missing capability is a blocker, never a known gap.
-4. **Fast mode is additive.** `--fast`, and the existing per-node `docker-image` option, deploy from official or vendor images with no OS node, no package install and no systemd, then wire the nodes together, for tests where a full OS is not needed. Without them, deploys are full OS nodes, exactly as in anydbver. See `docs/BRIEF.md` section 4c.
-5. **Proof, not impressions.** A change is done when the contract harness (anydbver against dbLaunch, side by side) shows no differences for it and its tests pass on every supported OS.
-6. **English only** in the repository: code, comments, commits, docs and CLI output. The maintainer may write to you in Spanish.
-7. **anydbver is reference material.** Keep it checked out at `../anydbver` and never modify it. When this repo's docs and the anydbver code disagree, the code wins: fix the docs.
+1. **Same syntax as anydbver.** Commands, subcommands, flags and the deploy DSL (`dblaunch deploy ps:8.4 node1 ps:8.4,master=node0 …`) are written exactly as with anydbver, with the same meaning. A command that works with `anydbver` works with `dblaunch`. Exit codes keep their numbers. Everything else is dbLaunch's own design: output, config and cache paths, the version database, files on the nodes, image layout. The interface contract is `docs/CONTRACT.md`.
+2. **Nothing from anydbver inside.** No code, scripts, roles, playbooks, config files, images, caches or data files are copied from anydbver or loaded from its repository at runtime. anydbver is reference material for what to support and how users call it, nothing more.
+3. **Real OS by default.** Without `--fast` or `docker-image`, every node is a real OS container with systemd, and packages are installed by that OS's package manager from the vendor repositories at the exact version requested. Repeat deploys must reuse cached image layers so they take seconds.
+4. **Fast mode.** `--fast`, and the per-node `docker-image` option, deploy from official or vendor images, with no package install and no systemd, wired together in seconds.
+5. **Everything anydbver can deploy, dbLaunch deploys, and it works.** Every keyword, option, provider and topology, and every cross-node integration (replication, PBM and pgBackRest to MinIO, PMM, proxies, LDAP, Kerberos, Coroot, operators on k3d). anydbver's bugs are not carried over (`docs/ANYDBVER_ISSUES.md`). A missing capability is a blocker, never a known gap.
+6. **Speed is the point.** Measure every deploy path, and report timings against anydbver on the same machine.
+7. **Agents are first-class users.** `--json` output, `plan`, `verify`, structured errors and an MCP server are part of the design from Phase 2.
+8. **Proof, not impressions.** A change is done when `verify` proves the environment works (replication running, backups reaching MinIO, PMM showing the service…) and its tests pass on every supported OS.
+9. **English only** in the repository: code, comments, commits, docs and CLI output. The maintainer may write to you in Spanish.
+10. **anydbver stays read-only** at `../anydbver`. Never modify it.
 
 ## Where things are
 
-- `docs/BRIEF.md`: context, goals, contract, architecture proposal, harness, phases.
-- `docs/PARITY_SEED.md`: first-pass inventory of keywords, options, defaults, aliases, OS coverage and tests. Regenerate it and verify it in Phase 0.
-- `docs/ANALYSIS.md`, `docs/CONTRACT.md`: the Phase 0 analysis, revised plan and contract.
-- `docs/ANYDBVER_ISSUES.md`: anydbver bugs that dbLaunch fixes, written for the anydbver maintainers.
-- `docs/analysis/`: detailed notes per area, with `path:line` references into anydbver.
-- `tools/phase0/`: scripts that regenerate `PARITY_SEED.md` and the deploy command corpus.
+- `docs/BRIEF.md`: the original brief. Its sections on byte-identical parity, shared host state and reusing anydbver pieces are superseded by this file.
+- `docs/ANALYSIS.md`: the Phase 0 analysis of anydbver, the revised architecture and the open decisions.
+- `docs/CONTRACT.md`: the interface dbLaunch keeps with anydbver (syntax, meaning, exit codes) and what each deploy must deliver.
+- `docs/ANYDBVER_ISSUES.md`: anydbver bugs, written for the anydbver maintainers.
+- `docs/analysis/`: detailed notes per area of anydbver, with `path:line` references. Use them as a catalogue of what to support, not as code to port.
+- `docs/PARITY_SEED.md`, `tools/phase0/`: the keyword, option and version inventory of anydbver, and the scripts that generate it.
 
 ## Current phase
 
-Phase 0 is written: `docs/ANALYSIS.md`, `docs/CONTRACT.md`, `docs/ANYDBVER_ISSUES.md`, `docs/PARITY_SEED.md` and the notes in `docs/analysis/`. The open decisions are in `docs/ANALYSIS.md` section 7. Write no engine code until the maintainer answers them.
+Phase 0 is done. Next is Phase 1 once the open decisions in `docs/ANALYSIS.md` section 7 are answered.

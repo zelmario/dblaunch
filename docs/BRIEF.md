@@ -2,6 +2,8 @@
 
 > The project is named **dbLaunch**. The binary is `dblaunch` (lowercase), and that is how it appears in commands, paths and code.
 
+> **Superseded in part (2026-12-18).** The maintainer decided that dbLaunch is a new tool written from scratch that keeps only anydbver's command syntax and its meaning. The goals of byte-identical behaviour, shared host state, identical node files, and keeping or porting anydbver pieces (section 5.1) no longer apply. `CLAUDE.md`, `docs/CONTRACT.md` and `docs/ANALYSIS.md` sections 5 to 7 are the current direction. The rest of this brief is kept for context.
+
 ## 1. Context
 
 [anydbver](https://github.com/zelmario/anydbver) is a Go CLI that builds throwaway, multi-node database environments for reproducing bugs. Each node is a Docker container running a real OS (Rocky 8/9/10, CentOS 7, Ubuntu focal/jammy/noble, Debian bookworm, SLES 15) with systemd. Database and tooling packages are installed from the vendors' real repositories, pinned to exact versions taken from a SQLite version database. It also drives Kubernetes operators on k3d.
