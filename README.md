@@ -50,6 +50,13 @@ $ dblaunch destroy
 
 `dblaunch deploy help` lists every keyword and option. `dblaunch plan <deploy arguments>` shows what a deploy would create without creating anything.
 
+When you break a node on purpose while you reproduce a problem, `dblaunch playbook` configures the namespace again without recreating containers. It starts what is stopped and leaves running members alone, then runs `verify`:
+
+```
+$ dblaunch exec node1 -- systemctl stop mysql
+$ dblaunch playbook
+```
+
 ## For agents
 
 Agents are first-class users:
