@@ -152,3 +152,9 @@ The full output holds 20,908 releases: 12.5 MB of JSON, 0.26 MB gzip compressed.
 13. **sles15** is not scanned. anydbver deploys `os:sles15 pg:17`, so the PGDG SUSE repository (`zypp.postgresql.org`) must be added before Phase 2 ends. Until then `plan os:sles15 pg:17` stops with exit 7.
 
 Gaps 1, 7, 9 and 13 block parity with anydbver (CLAUDE.md rule 5) and are tracked for Phase 2.
+
+## 7. How a deploy gets the catalogue
+
+The binary embeds a snapshot (`internal/catalog/builtin/catalog.json.gz`, 0.26 MB), so a fresh install deploys with no setup. `dblaunch update`, with no arguments, downloads the newest published catalogue into `~/.local/share/dblaunch/catalog.json.gz` (`$DBLAUNCH_HOME` or `$XDG_DATA_HOME` move it). Deploys use whichever of the two was generated last. `DBLAUNCH_CATALOG_URL` points `update` at another URL or a local file, for testing the generator.
+
+The default URL is a rolling `catalog` release of the dbLaunch repository. It is not published yet, so until then `update` reports the download error and deploys keep using the built-in snapshot.

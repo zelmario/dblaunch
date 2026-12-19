@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zelmario/dblaunch/internal/catalog"
+	"github.com/zelmario/dblaunch/internal/catalog/builtin"
 	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
@@ -37,38 +37,57 @@ func dataDir() string {
 
 func catalogPath() string { return filepath.Join(dataDir(), "catalog.json.gz") }
 
-var errNoCatalog = errors.New("no version catalogue: run 'dblaunch update' first")
+// DefaultCatalogURL is where update downloads the catalogue from. It is
+// regenerated from the vendor repositories and published with each build.
+// DBLAUNCH_CATALOG_URL overrides it (an https URL or a local file).
+const DefaultCatalogURL = "https://github.com/zelmario/dblaunch/releases/download/catalog/catalog.json.gz"
 
-// loadCatalog reads the installed catalogue. A missing file returns
-// errNoCatalog.
+// loadCatalog returns the newest of the downloaded catalogue and the one
+// built into the binary.
 func loadCatalog() (*catalog.Catalog, error) {
-	c, err := catalog.Load(catalogPath())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errNoCatalog
+	embedded, err := builtin.Load()
+	if err != nil {
+		return nil, fmt.Errorf("built-in catalogue: %w", err)
 	}
-	return c, err
+	c, err := catalog.Load(catalogPath())
+	if err != nil || !c.Generated.After(embedded.Generated) {
+		return embedded, nil
+	}
+	return c, nil
 }
 
 func updateCmd(g *globals) *cobra.Command {
-	var from string
-	c := &cobra.Command{
+	return &cobra.Command{
 		Use:   "update",
-		Short: "Install the newest version catalogue",
-		Long: `Install the version catalogue that deploys resolve versions from.
-The source is --from, else $DBLAUNCH_CATALOG_URL: an https URL or a local
-file written by dblaunch-catalog.`,
-		Args: cobra.MaximumNArgs(1),
+		Short: "Download the newest version catalogue",
+		Long: `Download the newest version catalogue, so deploys can use releases
+published after this dblaunch build. Without it, dblaunch uses the
+catalogue built into the binary.`,
+		Args: cobra.MaximumNArgs(1), // anydbver accepted a program name here
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src := from
+			src := os.Getenv("DBLAUNCH_CATALOG_URL")
 			if src == "" {
-				src = os.Getenv("DBLAUNCH_CATALOG_URL")
+				src = DefaultCatalogURL
 			}
-			if src == "" {
-				return exitf(plan.CodeNotConfigured, "Error: no catalogue source\n  Pass --from <url or file>, or set DBLAUNCH_CATALOG_URL.")
-			}
+			current, _ := loadCatalog()
 			cat, err := fetchCatalog(cmd.Context(), src)
 			if err != nil {
-				return err
+				msg := fmt.Sprintf("Error: could not download the version catalogue: %v", err)
+				if current != nil {
+					msg += fmt.Sprintf("\n  Deploys keep using the catalogue generated %s.", current.Generated.Format("2006-01-02"))
+				}
+				return exitf(plan.CodeError, "%s", msg)
+			}
+			n := 0
+			for _, p := range cat.Products {
+				n += len(p.Releases)
+			}
+			if current != nil && !cat.Generated.After(current.Generated) {
+				if g.json {
+					return g.printJSON(map[string]any{"updated": false, "generated": current.Generated})
+				}
+				fmt.Fprintf(g.stdout, "The version catalogue is up to date (generated %s).\n", current.Generated.Format("2006-01-02 15:04 MST"))
+				return nil
 			}
 			if err := os.MkdirAll(dataDir(), 0o755); err != nil {
 				return err
@@ -76,21 +95,15 @@ file written by dblaunch-catalog.`,
 			if err := cat.Save(catalogPath()); err != nil {
 				return err
 			}
-			n := 0
-			for _, p := range cat.Products {
-				n += len(p.Releases)
-			}
 			if g.json {
-				return g.printJSON(map[string]any{"path": catalogPath(), "generated": cat.Generated,
+				return g.printJSON(map[string]any{"updated": true, "generated": cat.Generated,
 					"products": len(cat.Products), "releases": n})
 			}
-			fmt.Fprintf(g.stdout, "Catalogue installed: %d products, %d releases, generated %s\n",
-				len(cat.Products), n, cat.Generated)
+			fmt.Fprintf(g.stdout, "Version catalogue updated: %d products, %d releases, generated %s.\n",
+				len(cat.Products), n, cat.Generated.Format("2006-01-02 15:04 MST"))
 			return nil
 		},
 	}
-	c.Flags().StringVar(&from, "from", "", "catalogue URL or file")
-	return c
 }
 
 func fetchCatalog(ctx context.Context, src string) (*catalog.Catalog, error) {
@@ -137,7 +150,7 @@ func versionsCmd(g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cat, err := loadCatalog()
 			if err != nil {
-				return exitf(plan.CodeNotConfigured, "Error: %v", err)
+				return err
 			}
 			var names []string
 			if len(args) == 1 {

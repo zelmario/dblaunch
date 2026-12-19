@@ -175,7 +175,7 @@ Decided on 2026-12-18, all as recommended:
 | # | Decision |
 |---|---|
 | D2 | Cached layers are rebuilt when their catalogue entry changes, after 7 days, or with `--refresh`. |
-| D3 | A catalogue generator in this repo reads vendor repository metadata, runs in CI and publishes a versioned file that `dblaunch update` downloads. |
+| D3 | A catalogue generator in this repo reads vendor repository metadata, runs in CI and publishes a versioned file that `dblaunch update` downloads, with no arguments. A snapshot is built into the binary, so a fresh install deploys without running `update`. |
 | D8 | Kubernetes operators land in Phase 4. |
 | D9 | `--fast` with a keyword that has no image exits 8 before creating anything, naming the keyword. |
 | D11 | anydbver baselines are measured at the end of Phase 2, side by side with dbLaunch in the same session, preferably on the test box, in a dedicated namespace (`dblp0`), never with `anydbver test`. |
