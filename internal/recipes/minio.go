@@ -15,16 +15,89 @@ import (
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/images"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
-// MinIO from its image (minio:docker-image). Same keys, bucket and port
-// as anydbver: S3 on 9000 with TLS unless certs=none, console on 9090.
+// MinIO from its image (minio:docker-image), or on an OS node from
+// pgsty's release binaries under systemd. Both have anydbver's keys,
+// bucket and port: S3 on 9000 with TLS unless certs=none, console on 9090.
+// (anydbver's OS MinIO listens on 9443 with other keys, so s3= cannot
+// reach it.)
 // The certificate is made by dblaunch itself, for the node name, the
 // container name and localhost, so clients on other nodes trust it with
 // one CA file and no extra container.
 func init() {
 	registerFast("minio", FastRecipe{Image: "pgsty/minio", Run: minioFastRun, Steps: minioFastSteps, Checks: minioChecks})
+	register("minio", Recipe{Image: minioImage, Steps: minioOSSteps, Checks: minioChecks})
+}
+
+// minioRelease is the MinIO build on OS nodes: pgsty's maintained fork,
+// the release its pgsty/minio image runs.
+const minioRelease = "RELEASE.2026-08-04T00-00-00Z"
+
+// minioImage installs the minio and mc binaries. MinIO has no OS packages.
+func minioImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
+	stamp := strings.NewReplacer("RELEASE.", "", "-", "", "T", "", "Z", "").Replace(minioRelease) + ".0.0"
+	return images.Install{Post: []string{fmt.Sprintf(`a=$(uname -m); case "$a" in x86_64) a=amd64;; aarch64) a=arm64;; esac; `+
+		`curl -fsSL https://github.com/pgsty/silo/releases/download/%[1]s/minio_%[2]s_linux_$a.tar.gz | tar xz -C /usr/local/bin minio && `+
+		`curl -fsSL https://github.com/pgsty/mc/releases/download/%[1]s/mcli_%[2]s_linux_$a.tar.gz | tar xz -C /usr/local/bin mcli && `+
+		`mv /usr/local/bin/mcli /usr/local/bin/mc && chmod 755 /usr/local/bin/minio /usr/local/bin/mc`, minioRelease, stamp)}}, nil
+}
+
+// minioOSSteps runs MinIO under systemd with the same keys, bucket, ports
+// and TLS as the image, so s3=nodeN works with either.
+func minioOSSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 2 * time.Minute,
+		Run: func(ctx context.Context) error {
+			certs := ""
+			script := "if ! systemctl is-active --quiet minio; then\n"
+			if minioTLS(c) {
+				ca, cert, key, err := minioCert([]string{n.Name, x.Scope.Container(n.Name), "localhost", "127.0.0.1"})
+				if err != nil {
+					return fmt.Errorf("minio certificate: %w", err)
+				}
+				script += fmt.Sprintf(`mkdir -p /root/.minio/certs/CAs
+printf '%%s' %s > /root/.minio/certs/public.crt
+printf '%%s' %s > /root/.minio/certs/private.key
+printf '%%s' %s > /root/.minio/certs/CAs/dblaunch-ca.crt
+chmod 600 /root/.minio/certs/private.key
+`, shellQuote(cert), shellQuote(key), shellQuote(ca))
+				certs = " --certs-dir /root/.minio/certs"
+			}
+			script += fmt.Sprintf(`mkdir -p /var/lib/minio
+printf 'MINIO_ROOT_USER=%%s\nMINIO_ROOT_PASSWORD=%%s\n' %[1]s %[2]s > /etc/dblaunch-minio.env
+chmod 600 /etc/dblaunch-minio.env
+cat > /etc/systemd/system/minio.service <<'DBLAUNCH_UNIT'
+[Unit]
+Description=MinIO (dblaunch)
+After=network-online.target
+[Service]
+EnvironmentFile=/etc/dblaunch-minio.env
+ExecStart=/usr/local/bin/minio server /var/lib/minio --address :9000 --console-address :9090%[3]s
+Restart=on-failure
+LimitNOFILE=65536
+[Install]
+WantedBy=multi-user.target
+DBLAUNCH_UNIT
+systemctl daemon-reload
+systemctl enable --now minio >/dev/null 2>&1 || { journalctl -u minio --no-pager | tail -15; exit 1; }
+fi
+`, shellQuote(c.Get("access-key")), shellQuote(c.Get("secret-key")), certs)
+			_, err := x.Exec(ctx, n.Name, script+minioBucketScript(c))
+			return err
+		},
+	})
+}
+
+// minioBucketScript waits for MinIO and creates the bucket.
+func minioBucketScript(c *plan.Component) string {
+	return fmt.Sprintf(`ok=0
+for i in $(seq 1 600); do mc --insecure alias set local %[1]s %[2]s %[3]s >/dev/null 2>&1 && { ok=1; break; }; sleep 0.1; done
+[ $ok = 1 ] || { echo "MinIO did not answer on 9000"; exit 1; }
+mc --insecure mb --ignore-existing local/%[4]s >/dev/null
+`, minioURL(c), shellQuote(c.Get("access-key")), shellQuote(c.Get("secret-key")), c.Get("bucket"))
 }
 
 func minioTLS(c *plan.Component) bool { return c.Get("certs") != "none" }
@@ -107,12 +180,7 @@ func minioFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 2 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`[ ! -f /tmp/dblaunch-cert-error ] || { cat /tmp/dblaunch-cert-error; exit 1; }
-ok=0
-for i in $(seq 1 600); do mc --insecure alias set local %[1]s %[2]s %[3]s >/dev/null 2>&1 && { ok=1; break; }; sleep 0.1; done
-[ $ok = 1 ] || { echo "MinIO did not answer on 9000"; exit 1; }
-mc --insecure mb --ignore-existing local/%[4]s >/dev/null
-`, minioURL(c), shellQuote(c.Get("access-key")), shellQuote(c.Get("secret-key")), c.Get("bucket"))
+			script := "[ ! -f /tmp/dblaunch-cert-error ] || { cat /tmp/dblaunch-cert-error; exit 1; }\n" + minioBucketScript(c)
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},

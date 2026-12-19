@@ -78,3 +78,6 @@ ldap-ps-replica     | ldap node1 ldap-master:node0 ps:8.4 node2 ldap-master:node
 ldap-pxc            | ldap node1 ldap-master:node0 pxc:8.0 node2 ldap-master:node0 pxc:8.0,master=node1,galera
 ldap-pg-replica     | ldap node1 ldap-master:node0 pg:17 node2 ldap-master:node0 pg:17,master=node1
 ldap-jammy          | ldap os:jammy node1 os:jammy ldap-master:node0 ps:8.4 node2 os:jammy ldap-master:node0 pg:17
+# MinIO on an OS node, as backup target
+minio-os-pgbackrest | minio node1 pg:17 pgbackrest:s3=node0/backup
+minio-os-pbm-bookworm | os:bookworm minio node1 os:bookworm psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup

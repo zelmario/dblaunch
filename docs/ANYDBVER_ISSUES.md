@@ -134,6 +134,7 @@ Severity:
 | 5.18 | S2 | ClickHouse `user=default` cannot work: the generic regex rewrites any option value `default` to node0's IP. | `anydbver.go:1408-1424` | `clickhouse:user=default` | Rewrite only node-reference options. |
 | 5.19 | S3 | Samba packages are installed twice. | `roles/user_security` | `kerberos` on Debian | Install once. |
 | 5.20 | S3 | Unreachable features: 70 `extra_*` variables read by `playbook.yml` have no `ansible_arguments` row (NDB, Vault, Samba AD, Odyssey, WAL-G, pgpool, `sample_db`, the `docker`, `kubernetes` and `vault` roles, and more). 13 `tools/` scripts are referenced by nothing. `extra_valkey_version` and `extra_sentinel` have rows and no reader. | `playbook.yml`, `tools/` | | Remove the dead code, or add rows for what should be reachable. |
+| 5.21 | S2 | `minio` on an OS node listens on 9443 with the keys `UkVQTEFDRS1X...`, while `pbm:...,s3=nodeN` and `pgbackrest:s3=nodeN` always build a URL for port 9000 with the docker-image keys, so backups to an OS MinIO cannot work **(code reading)**. | `roles/tools_and_monitoring/tasks/main.yml:43-70`, `cmd/anydbver/anydbver.go:1388-1405` | `minio node1 psmdb pbm:latest,s3=node0/backup` | Give the OS MinIO the same port and keys as the image. |
 
 ## 6. docker-image provider, k3d, operators and chaos
 
