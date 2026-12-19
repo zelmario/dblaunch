@@ -117,7 +117,7 @@ const (
 	pgdgKeys    = "https://download.postgresql.org/pub/repos/yum/keys/"
 	pgdgSLESKey = "https://download.postgresql.org/pub/repos/zypp/keys/PGDG-RPM-GPG-KEY-SLES15"
 	pgdgDebKey  = "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
-	mysqlKey    = "https://repo.mysql.com/RPM-GPG-KEY-mysql-2023"
+	mysqlKey    = "https://repo.mysql.com/RPM-GPG-KEY-mysql-2025"
 	mariadbKey  = "https://supplychain.mariadb.com/MariaDB-Server-GPG-KEY"
 	// mariadbRPMKey adds the 2010 key file, which also holds the key that
 	// signed rpm builds until 2021 (1BB943DB: 10.1 to 10.4, early 10.5
