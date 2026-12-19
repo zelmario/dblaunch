@@ -91,3 +91,5 @@ patroni-stack-jammy | os:jammy ppg:17 patroni pgbackrest node1 os:jammy ppg:17,m
 repmgr-jammy        | os:jammy pg:17 repmgr node1 os:jammy pg:17,master=node0 repmgr
 proxysql-bookworm  | os:bookworm pxc:8.0 node1 os:bookworm pxc:8.0,master=node0,galera node2 os:bookworm percona-proxysql:master=node0
 pmm-clients-jammy  | pmm:3.7.0,docker-image,port=12443 node1 os:jammy ps:8.4 pxb pmm-client:3.9.1-1,server=node0:8443 node2 os:jammy pxc:8.0 pmm-client:3.9.1-1,server=node0:8443 node3 os:jammy pg:17 pmm-client:3.9.1-1,server=node0:8443
+mariadb-galera-haproxy-jammy | os:jammy mariadb:11.4,galera node1 os:jammy mariadb:11.4,master=node0,galera node2 os:jammy mariadb:11.4,master=node0,galera node3 os:jammy haproxy-galera:node0,node1,node2
+psmdb-sharded-jammy | node0 os:jammy psmdb:8.0,replica-set=rs0,role=shard node1 os:jammy psmdb:8.0,replica-set=rs0,role=shard,master=node0 node2 os:jammy psmdb:8.0,replica-set=cfg0,role=cfg node3 os:jammy psmdb:8.0 mongos-cfg:cfg0/node2 mongos-shard:rs0/node0,node1
