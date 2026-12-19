@@ -69,7 +69,7 @@ func pgbouncerImage(n *plan.Node, c *plan.Component, o images.OS) (images.Instal
 		return images.Install{}, err
 	}
 	return images.Install{Repo: repo, Packages: []string{"percona-pgbouncer"},
-		Post: []string{"systemctl disable pgbouncer 2>/dev/null || true"}}, nil
+		Post: []string{"for u in pgbouncer percona-pgbouncer.socket percona-pgbouncer; do systemctl disable $u 2>/dev/null || true; done"}}, nil
 }
 
 func pgHAProxyImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
@@ -141,7 +141,9 @@ admin_users = postgres
 DBLAUNCH_INI
 printf '"postgres" "%%s"\n' %[2]s > /etc/pgbouncer/userlist.txt
 chown -R $u: /etc/pgbouncer /var/log/pgbouncer /var/run/pgbouncer; chmod 640 /etc/pgbouncer/userlist.txt
-systemctl enable pgbouncer >/dev/null 2>&1; systemctl restart pgbouncer || { journalctl -u pgbouncer --no-pager | tail -15; exit 1; }
+# Percona's Debian and Ubuntu package names its unit percona-pgbouncer.
+svc=pgbouncer; systemctl cat pgbouncer.service >/dev/null 2>&1 || svc=percona-pgbouncer
+systemctl enable "$svc" >/dev/null 2>&1; systemctl restart "$svc" || { journalctl -u "$svc" --no-pager | tail -15; exit 1; }
 for i in $(seq 1 100); do (exec 3<>/dev/tcp/127.0.0.1/6432) 2>/dev/null && exit 0; sleep 0.1; done
 echo "pgbouncer does not listen on 6432"; exit 1
 `, target, shellQuote(strings.ReplaceAll(pass, `"`, `""`)))
