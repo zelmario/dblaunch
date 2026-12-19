@@ -78,14 +78,41 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	logical := c.Get("wal") == "logical"
 	configure := StepID(n.Name, c.Keyword, "configure")
 	startNow := src == "" || logical
+	if hasKeyword(n, "patroni") {
+		// Patroni creates, starts and replicates the server: only the
+		// client setup is done here.
+		g.Add(engine.Step{
+			ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
+			Run: func(ctx context.Context) error {
+				_, err := x.Exec(ctx, n.Name, pgConfigureScript(c, user, pass, false, false))
+				return err
+			},
+		})
+		return
+	}
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c)))
+			script := pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c))
+			if hasKeyword(n, "repmgr") {
+				// repmgrd needs its library loaded, and pg_rewind hints.
+				script = strings.Replace(script, "listen_addresses = '*'\n",
+					"listen_addresses = '*'\nshared_preload_libraries = 'repmgr'\nwal_log_hints = on\n", 1)
+			}
+			if hasKeyword(n, "pgbackrest") {
+				// Archive to pgBackRest from the first start, so its setup
+				// needs no restart while replicas copy this server.
+				script = strings.Replace(script, "listen_addresses = '*'\n",
+					"listen_addresses = '*'\narchive_mode = on\narchive_command = 'pgbackrest --stanza=db archive-push %p'\narchive_timeout = 60\n", 1)
+			}
+			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})
 	if src == "" {
+		if c.Has("clustercheck") {
+			pgClustercheckSteps(g, x, n, c, configure)
+		}
 		return
 	}
 	srcComp := pgComponent(x.Node(src))
@@ -95,6 +122,9 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	replicate := StepID(n.Name, c.Keyword, "replicate")
+	if c.Has("clustercheck") {
+		pgClustercheckSteps(g, x, n, c, replicate)
+	}
 	g.Add(engine.Step{
 		ID: replicate, Node: n.Name, Timeout: 10 * time.Minute,
 		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
@@ -203,8 +233,15 @@ func psql(sql string) string {
 func pgStreaming(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
 	maj := pgMajor(c)
 	slot := "slot_" + replica
-	// A physical slot keeps the WAL the replica needs.
-	slotSQL := fmt.Sprintf("SELECT 1 FROM pg_create_physical_replication_slot('%s') WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s');", slot, slot)
+	// A physical slot keeps the WAL the replica needs. It reserves WAL at
+	// once: a slot that reserves only when pg_basebackup starts streaming
+	// was invalidated by a concurrent checkpoint (another replica's base
+	// backup) in tests on PostgreSQL 17.
+	reserve := ", true"
+	if !atLeast(maj, "9.6") {
+		reserve = "" // no immediately_reserve before 9.6
+	}
+	slotSQL := fmt.Sprintf("SELECT 1 FROM pg_create_physical_replication_slot('%s'%s) WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s');", slot, reserve, slot)
 	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql(slotSQL)); err != nil {
 		return err
 	}
@@ -317,7 +354,7 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		},
 	}}
 	src := c.Get("master")
-	if src == "" {
+	if src == "" || hasKeyword(n, "patroni") {
 		return checks
 	}
 	if c.Get("wal") == "logical" {
