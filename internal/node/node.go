@@ -25,6 +25,7 @@ type Spec struct {
 	// Systemd runs the image's init as PID 1 with what systemd needs.
 	Systemd bool
 	Env     []string
+	Args    []string // extra docker run arguments, before the image
 	Cmd     []string
 }
 
@@ -72,6 +73,7 @@ func Create(ctx context.Context, sp Spec) error {
 	for _, e := range sp.Env {
 		args = append(args, "-e", e)
 	}
+	args = append(args, sp.Args...)
 	args = append(args, sp.Image)
 	args = append(args, sp.Cmd...)
 	_, err := docker.Run(ctx, args...)
@@ -81,7 +83,7 @@ func Create(ctx context.Context, sp Spec) error {
 // Exec runs a bash script in a container and returns its output. On
 // failure the error carries the last lines of output.
 func Exec(ctx context.Context, container, script string) (string, error) {
-	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", container, "bash", "-eo", "pipefail", "-s")
+	cmd := exec.CommandContext(ctx, "docker", "exec", "-i", "-u", "0", container, "bash", "-eo", "pipefail", "-s")
 	cmd.Stdin = strings.NewReader(script)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out

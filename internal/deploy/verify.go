@@ -71,11 +71,15 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 				}
 			}
 			for _, c := range n.Components {
-				r, ok := recipes.Lookup(c.Keyword)
-				if !ok || r.Checks == nil {
-					continue
+				var checks []recipes.Check
+				if n.Provider == plan.ProviderImage {
+					if r, ok := recipes.LookupFast(c.Keyword); ok && r.Checks != nil {
+						checks = r.Checks(x, n, c)
+					}
+				} else if r, ok := recipes.Lookup(c.Keyword); ok && r.Checks != nil {
+					checks = r.Checks(x, n, c)
 				}
-				for _, ch := range r.Checks(x, n, c) {
+				for _, ch := range checks {
 					run(n.Name, c.Keyword, ch.Name, ch.Run)
 				}
 			}

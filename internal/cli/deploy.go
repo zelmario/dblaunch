@@ -219,6 +219,7 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 	}
 	res, err := deploy.Run(context.Background(), full, deploy.Options{
 		Scope: g.scope(), Keep: keep, Memory: g.memory, CPUs: g.cpus, Events: events, Existing: existing,
+		DefaultTag: defaultTag,
 	})
 	if res != nil {
 		cmd := append([]string{"dblaunch"}, os.Args[1:]...)
@@ -248,4 +249,18 @@ func errString(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// defaultTag is the image tag of an unpinned keyword with --fast: the
+// series an unpinned OS deploy would choose, else "latest".
+func defaultTag(keyword string) string {
+	cat, err := loadCatalog()
+	if err != nil {
+		return ""
+	}
+	r, err := cat.Resolve(keyword, "", "el9", "x86_64")
+	if err != nil {
+		return ""
+	}
+	return r.Series
 }

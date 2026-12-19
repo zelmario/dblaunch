@@ -37,7 +37,7 @@ type Series struct {
 type Release struct {
 	Version  string   `json:"version"` // vendor version, for example "8.4.3-3" or "17.2"
 	Series   string   `json:"series"`  // the Series.Name it belongs to
-	OS       string   `json:"os"`      // el7, el8, el9, el10, focal, jammy, noble, bookworm
+	OS       string   `json:"os"`      // el7, el8, el9, el10, sles15, focal, jammy, noble, bookworm
 	Arch     string   `json:"arch"`    // x86_64, aarch64
 	Repo     Repo     `json:"repo"`
 	Packages []string `json:"packages"` // exact package specs for the OS package manager
@@ -57,11 +57,16 @@ type Release struct {
 
 // Repo says how to enable the vendor repository a release comes from.
 type Repo struct {
-	Kind    string `json:"kind"`              // rpm or deb
-	Name    string `json:"name"`              // repo id, for example "ps-84-lts-release"
-	BaseURL string `json:"base_url"`          // resolved for this OS and arch
-	Suite   string `json:"suite,omitempty"`   // deb only
-	Comps   string `json:"comps,omitempty"`   // deb only
-	GPGKey  string `json:"gpg_key,omitempty"` // URL of the signing key
-	Module  string `json:"module,omitempty"`  // EL module stream to disable first, for example "mysql"
+	Kind    string `json:"kind"`            // rpm (dnf, yum or zypper) or deb
+	Name    string `json:"name"`            // repo id, for example "ps-84-lts-release"
+	BaseURL string `json:"base_url"`        // resolved for this OS and arch
+	Suite   string `json:"suite,omitempty"` // deb only
+	Comps   string `json:"comps,omitempty"` // deb only
+	// GPGKey is the URL of the signing key. For rpm it may list several
+	// URLs separated by spaces, as dnf, yum and zypper accept in gpgkey=,
+	// when a vendor signed builds of one repository with different keys.
+	// Empty for an rpm repository whose packages are unsigned: install
+	// with the signature check off. deb always has exactly one URL.
+	GPGKey string `json:"gpg_key,omitempty"`
+	Module string `json:"module,omitempty"` // EL module stream to disable first, for example "mysql"
 }

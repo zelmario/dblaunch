@@ -30,6 +30,8 @@ type Options struct {
 	// can depend on them.
 	Existing []string
 	Events   func(engine.Event)
+	// DefaultTag returns the image tag of an unpinned keyword (--fast).
+	DefaultTag func(keyword string) string
 }
 
 // Result of a deploy.
@@ -65,6 +67,12 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 				for _, phase := range []string{"configure", "initiate"} {
 					g.Add(engine.Step{ID: recipes.StepID(n.Name, c.Keyword, phase), Node: n.Name, Run: done})
 				}
+			}
+			continue
+		}
+		if n.Provider == plan.ProviderImage {
+			if err := addImageNode(g, x, n, o); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -156,4 +164,70 @@ func Summary(r *Result, n int) string {
 		fmt.Fprintf(&b, "  %-40s %6.1fs %s\n", st.Step, st.Duration.Seconds(), st.Status)
 	}
 	return b.String()
+}
+
+// addImageNode adds the steps of a node that runs a vendor image.
+func addImageNode(g *engine.Graph, x *recipes.Ctx, n *plan.Node, o Options) error {
+	var comp *plan.Component
+	var fr recipes.FastRecipe
+	for _, c := range n.Components {
+		if r, ok := recipes.LookupFast(c.Keyword); ok {
+			comp, fr = c, r
+			break
+		}
+	}
+	if comp == nil {
+		kw := ""
+		if len(n.Components) > 0 {
+			kw = n.Components[0].Keyword
+		}
+		return fmt.Errorf("%s: %s from an image is not supported by this build yet", n.Name, kw)
+	}
+	def := ""
+	if o.DefaultTag != nil {
+		def = o.DefaultTag(comp.Keyword)
+	}
+	ref := recipes.ImageRef(fr, comp, def)
+	pull := "image/" + ref
+	if !g.Has(pull) {
+		g.Add(engine.Step{ID: pull, Timeout: 30 * time.Minute, Run: func(ctx context.Context) error {
+			if images.Exists(ctx, ref) {
+				return nil
+			}
+			_, err := docker.Run(ctx, "pull", "-q", ref)
+			return err
+		}})
+	}
+	runRef, imgStep := ref, pull
+	if fr.Prepare != nil {
+		prep := fr.Prepare(comp)
+		tag := preparedTag(comp.Keyword, ref, prep)
+		imgStep = "image/" + tag
+		runRef = tag
+		if !g.Has(imgStep) {
+			g.Add(engine.Step{ID: imgStep, Deps: []string{pull}, Timeout: 15 * time.Minute,
+				Run: func(ctx context.Context) error { return prepareImage(ctx, ref, tag, prep) }})
+		}
+	}
+	deps := []string{imgStep, "namespace/network"}
+	if fr.StartAfter != nil {
+		deps = append(deps, fr.StartAfter(x, n, comp)...)
+	}
+	create := n.Name + "/create"
+	g.Add(engine.Step{ID: create, Node: n.Name, Deps: deps, Timeout: 2 * time.Minute,
+		Run: func(ctx context.Context) error {
+			if o.Keep {
+				_, _ = docker.Run(ctx, "rm", "-f", "-v", o.Scope.Container(n.Name))
+			}
+			env, args, cmd := fr.Run(x, n, comp)
+			sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: runRef, Provider: n.Provider,
+				Memory: o.Memory, CPUs: o.CPUs, Env: env, Args: args, Cmd: cmd}
+			return node.Create(ctx, sp)
+		}})
+	g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{create},
+		Run: func(context.Context) error { return nil }})
+	if fr.Steps != nil {
+		fr.Steps(g, x, n, comp)
+	}
+	return nil
 }
