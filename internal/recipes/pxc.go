@@ -51,6 +51,9 @@ func pxcImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, err
 			"rm -f /var/lib/mysql/auto.cnf",
 		"systemctl disable mysql.service mysqld.service 2>/dev/null || true",
 	}
+	if atLeast(r.Version, "8.0") {
+		post = append(post, pxcBakeState)
+	}
 	if c.Has("clustercheck") && o.Name == "el7" {
 		// The el7 init has no socket units: the package's xinetd file serves
 		// clustercheck there.
@@ -58,6 +61,21 @@ func pxcImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, err
 	}
 	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo, deps...), Packages: pkgs, Post: post}, nil
 }
+
+// pxcBakeState runs the initialized data directory once as a new Galera
+// cluster and shuts it down cleanly. Every member of a deployed cluster
+// starts from this data directory, so they share the cluster UUID and the
+// wsrep position, which 8.0 keeps in InnoDB too: joiners receive only the
+// bootstrap node's few writesets with IST, instead of a full SST from a
+// donor that serves one joiner at a time. A node whose state differs gets
+// a full SST as usual.
+const pxcBakeState = `g=$(ls /usr/lib64/galera4/libgalera_smm.so /usr/lib/galera4/libgalera_smm.so /usr/lib64/galera-4/libgalera_smm.so /usr/lib/galera-4/libgalera_smm.so 2>/dev/null | head -1 || true); ` +
+	`if [ -n "$g" ] && [ ! -f /var/lib/mysql/grastate.dat ]; then cd /tmp && S=/var/lib/mysql/mysql.sock && ` +
+	`(mysqld --user=mysql --datadir=/var/lib/mysql --wsrep-provider=$g --wsrep-cluster-address=gcomm:// --wsrep-new-cluster --log-error=/tmp/dblaunch-bake.err --pid-file=/tmp/dblaunch-bake.pid &) && ` +
+	`for i in $(seq 1 600); do mysqladmin --no-defaults -S $S -uroot ping >/dev/null 2>&1 && break; sleep 0.1; done && ` +
+	`timeout 60 mysqladmin --no-defaults -S $S -uroot shutdown && ` +
+	`for i in $(seq 1 600); do [ -f /tmp/dblaunch-bake.pid ] || break; sleep 0.1; done && ` +
+	`grep -q '^seqno: *[0-9]' /var/lib/mysql/grastate.dat && rm -f /var/lib/mysql/auto.cnf /tmp/dblaunch-bake.err; fi`
 
 // clustercheckScript serves /usr/bin/clustercheck on port 9200, as
 // anydbver's mysqlchk xinetd service does, with the script's default
