@@ -280,9 +280,14 @@ func isPSOrPXC(kw string) bool { return kw == "percona-server" || isPXC(kw) }
 // sssd, as anydbver does; PostgreSQL uses its ldap method in pg_hba.conf.
 func ldapSQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, srv string, sc *plan.Component, configure string) {
 	if my := componentOf(n, isPSOrPXC); my != nil && my.Get("start-db") != "0" {
+		ready := StepID(n.Name, my.Keyword, "configure")
+		if isPXC(my.Keyword) {
+			// A joiner refuses SQL until Galera syncs it: verify waits.
+			ready = StepID(n.Name, my.Keyword, "verify")
+		}
 		g.Add(engine.Step{
 			ID: StepID(n.Name, c.Keyword, "mysql"), Node: n.Name, Timeout: 2 * time.Minute,
-			Deps: []string{configure, StepID(n.Name, my.Keyword, "configure")},
+			Deps: []string{configure, ready},
 			Run: func(ctx context.Context) error {
 				_, err := x.Exec(ctx, n.Name, `printf 'auth required pam_sss.so\naccount required pam_sss.so\n' > /etc/pam.d/mysqld
 mysql <<'DBLAUNCH_SQL'
