@@ -319,6 +319,9 @@ for g in /etc/my.cnf /etc/my.cnf.d/*.cnf /etc/percona-xtradb-cluster.conf.d/*.cn
 done
 svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 `)
+	// A rerun (playbook) leaves a synced member alone.
+	b.WriteString(`if [ "$(mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment'" 2>/dev/null | awk '{print $2}')" != Synced ]; then
+`)
 	if bootstrap {
 		b.WriteString(`systemctl start mysql@bootstrap.service >/dev/null 2>&1 || { journalctl -u mysql@bootstrap --no-pager | tail -20; tail -30 /var/log/mysqld.log /var/log/mysql/error.log 2>/dev/null; exit 1; }
 `)
@@ -326,6 +329,7 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 		b.WriteString(`systemctl enable --now "$svc" >/dev/null 2>&1 || { journalctl -u "$svc" --no-pager | tail -20; tail -30 /var/log/mysqld.log /var/log/mysql/error.log 2>/dev/null; exit 1; }
 `)
 	}
+	b.WriteString("fi\n")
 	b.WriteString(`for i in $(seq 1 1200); do mysqladmin --no-defaults -uroot ping >/dev/null 2>&1 && break; mysqladmin ping >/dev/null 2>&1 && break; sleep 0.1; done
 `)
 	if bootstrap {
