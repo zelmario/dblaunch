@@ -203,13 +203,39 @@ func mysqlRepos(_ *generator, t target) ([]catalog.Repo, error) {
 	return out, nil
 }
 
+// mongoKey returns the signing key of a MongoDB series. Rapid releases are
+// signed with the key of their major's first series, and from 9 on the key
+// is named after the major alone (server-9.asc).
+func mongoKey(series string) string {
+	major, _, _ := strings.Cut(series, ".")
+	name := series
+	switch {
+	case atoiSafe(major) >= 9:
+		name = major
+	case atoiSafe(major) == 8:
+		name = "8.0"
+	}
+	return "https://pgp.mongodb.com/server-" + name + ".asc"
+}
+
+func atoiSafe(s string) int {
+	n := 0
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return n
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
 var mongoSeries = []string{"9.0", "8.3", "8.2", "8.0", "7.0", "6.0", "5.0", "4.4"}
 
 func mongoRepos(_ *generator, t target) ([]catalog.Repo, error) {
 	o := osDefs[t.OS]
 	var out []catalog.Repo
 	for _, s := range mongoSeries {
-		r := catalog.Repo{Name: "mongodb-org-" + s, GPGKey: "https://pgp.mongodb.com/server-" + s + ".asc"}
+		r := catalog.Repo{Name: "mongodb-org-" + s, GPGKey: mongoKey(s)}
 		if o.Kind == "rpm" {
 			r.Kind = "rpm"
 			r.BaseURL = fmt.Sprintf("https://repo.mongodb.org/yum/redhat/%s/mongodb-org/%s/%s/", o.Major, s, t.Arch)

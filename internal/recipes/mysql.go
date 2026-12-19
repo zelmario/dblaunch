@@ -61,7 +61,7 @@ func atLeast(v, min string) bool { return catalog.CompareVersions(v, min) >= 0 }
 func mysqlConfig(n *plan.Node, c *plan.Component) string {
 	v := mysqlVersion(c)
 	var b strings.Builder
-	b.WriteString("[mysqld]\nbind-address=0.0.0.0\n")
+	b.WriteString("[mysqld]\nbind-address=0.0.0.0\ninnodb_buffer_pool_size=512M\n")
 	fmt.Fprintf(&b, "server_id=%d\nreport_host=%s\n", n.Index+1, n.Name)
 	b.WriteString("log-bin=mysqld-bin\n")
 	if c.Has("nogtid") {
