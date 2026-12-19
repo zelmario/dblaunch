@@ -21,11 +21,11 @@ Warm timings on a 20-core test box, from `docs/TIMINGS.md`:
 
 | Deploy | Deploy | Checks |
 |---|---|---|
-| Percona Server 8.4, source and two replicas | 14.3 s | 10 |
-| PXC 8.0, three nodes | 30 s | 9 |
-| ppg 17 Patroni, three nodes | 12.5 s | 12 |
-| PSMDB sharded cluster with PBM, 10 nodes | 31.6 s | 39, with a backup |
-| PMM 3 with PS, PG and PSMDB clients | 21.9 s | 11 |
+| Percona Server 8.4, source and two replicas | 5.5 s | 10 |
+| PXC 8.0, three nodes | 16.8 s | 9 |
+| ppg 17 Patroni with pgBackRest, HAProxy and PgBouncer, five nodes | 9.7 s | 17 |
+| PSMDB sharded cluster with PBM, 10 nodes | 29.7 s | 39, with a backup |
+| PMM 3 with PS, PG and PSMDB clients | 19.4 s | 11 |
 
 ## Build
 

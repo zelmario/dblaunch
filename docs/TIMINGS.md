@@ -79,6 +79,65 @@ Galera joiners start one after another from the bootstrap node (SST), so a three
 
 MySQL images run their entrypoint's initialization (about 30 s) on every start. dbLaunch runs it once per image and settings, on a data directory outside the image's volume, and commits the stopped container as `dblaunch/fast-<keyword>`. That took the warm two-node Percona Server deploy from 43 s to 12 s.
 
+## Corpus run after the speedups (2026-12-19, 07:00 UTC)
+
+The same corpus, now 35 entries, at commit `2ea9c48`, with every image built by a warm-up run first. "Before" is the warm run of the next section, at commit `9c82583`. All 35 entries passed.
+
+| Name | Deploy before | Deploy now | Verify now | Result |
+|---|---|---|---|---|
+| ps-async | 14.3 s | 5.5 s | 0.6 s | 10 checks passed |
+| ps-fast | 12.6 s | 4.8 s | 0.3 s | 4 checks passed |
+| mysql-fast | 11.7 s | 4.7 s | 0.4 s | 4 checks passed |
+| pxc80 | 73.0 s | 16.8 s | 0.9 s | 9 checks passed |
+| pxc57-el7 | 136.3 s | 31.0 s | 0.5 s | 10 checks passed |
+| pxc-haproxy | 76.8 s | 18.0 s | 0.9 s | 15 checks passed |
+| mariadb-async | 12.6 s | 4.2 s | 0.4 s | 5 checks passed |
+| mariadb-galera | failed | 18.2 s | 0.6 s | 9 checks passed |
+| gr-router | 47.7 s | 26.0 s | 4.0 s | 13 checks passed |
+| ps-tools | 25.7 s | 18.6 s | 8.8 s | 18 checks passed |
+| pg-streaming | 13.5 s | 6.0 s | 0.5 s | 11 checks passed |
+| pg-repmgr | 21.7 s | 10.7 s | 0.5 s | 9 checks passed |
+| patroni-proxies | 43.3 s | 9.7 s | 8.4 s | 17 checks passed |
+| pgbackrest-minio | 5.5 s | 3.6 s | 7.4 s | 4 checks passed |
+| pgbackrest-nfs | 4.2 s | 2.8 s | 1.8 s | 6 checks passed |
+| haproxy-pg | 7.2 s | 4.5 s | 0.9 s | 7 checks passed |
+| barman-rsync | 6.9 s | 4.0 s | 7.3 s | 4 checks passed |
+| barman-streaming | 5.0 s | 3.0 s | 34.9 s | 4 checks passed |
+| psmdb-rs-pbm | 13.1 s | 13.5 s | 8.2 s | 12 checks passed |
+| psmdb-sharded-pbm | 31.6 s | 29.7 s | 20.1 s | 39 checks passed |
+| mongo-fast | 9.7 s | 8.6 s | 1.1 s | 6 checks passed |
+| ldap-psmdb | 6.1 s | 4.9 s | 0.8 s | 6 checks passed |
+| kerberos-pg | not in that run | 19.6 s | 2.4 s | 12 checks passed |
+| kerberos-psmdb | 25.3 s | 23.6 s | 1.5 s | 10 checks passed |
+| pmm3 | 21.9 s | 19.4 s | 1.0 s | 11 checks passed |
+| valkey-sentinel | 4.6 s | 3.1 s | 0.4 s | 6 checks passed |
+| clickhouse-shards | 12.2 s | 11.8 s | 3.4 s | 10 checks passed |
+| coroot-psmdb | not in that run | 129.6 s | 29.4 s | 9 checks passed |
+| mongot | not in that run | 10.9 s | 27.9 s | 13 checks passed |
+| pmm-client-image | not in that run | 25.1 s | 0.2 s | 3 checks passed |
+| os-el9 | not in that run | 12.4 s | 3.6 s | 17 checks passed |
+| os-el10 | not in that run | 14.5 s | 3.3 s | 17 checks passed |
+| os-jammy | not in that run | 17.4 s | 3.2 s | 17 checks passed |
+| os-noble | not in that run | 18.6 s | 3.4 s | 17 checks passed |
+| os-bookworm | not in that run | 17.0 s | 3.9 s | 17 checks passed |
+
+What changed the numbers:
+
+1. **PXC 8.0 and MariaDB Galera bake a Galera state into the image.** Joiners take IST instead of a full SST, in parallel. pxc80 went from 73.0 s to 16.8 s, pxc-haproxy from 76.8 s to 18.0 s.
+2. **Patroni replicas get their slot before they start** (see the next section). patroni-proxies went from 43.3 s to 9.7 s.
+3. **PXC 5.7 joiners use IST** through a shared `grastate.dat`. pxc57-el7 went from 136.3 s to 31.0 s; part of that run was an el7 image rebuild.
+4. **Backup checks wait less.** The pgBackRest check backs up with 4 processes (18.4 s to 7.0 s on a 22.7 MB cluster with 970 files).
+
+Entries that no change touched (ps-fast, mysql-fast, mariadb-async) are also faster: the first run shared the box with image builds of other work, so compare those rows with care. barman-streaming verify stays near 30 s: barman archives a streamed segment about 10 s after `pg_receivewal` closes it, and `pg_basebackup` fsyncs 970 files on a busy disk. coroot-psmdb deploys in about 2 minutes because Coroot needs that long to list a new application.
+
+Kubernetes entries, one run each on the same box, including cluster creation and image pulls:
+
+| Name | Deploy | Verify | Result |
+|---|---|---|---|
+| k8s-pg | 223.2 s | 1.8 s | 3 checks passed |
+| k8s-pg-standby | 271.1 s | 92.8 s | 7 checks passed |
+| k8s-operators | 199.2 s | 79.1 s | 8 checks passed |
+
 ## Corpus run, warm images (2026-12-19)
 
 `tools/corpus/run.sh` deploys each entry of the corpus (then `tools/corpus/corpus.txt`, now `internal/corpus/corpus.txt`), runs `verify`, then destroys it. This run used the binary at commit `9c82583` on the test box, with every image already built. Verify time includes the proofs that take real work: backups to MinIO, NFS or barman, sysbench runs, PBM backups.
