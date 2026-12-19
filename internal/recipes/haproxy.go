@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zelmario/dblaunch/internal/catalog"
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
 	"github.com/zelmario/dblaunch/internal/plan"
@@ -32,8 +33,49 @@ func perconaHAProxyImage(n *plan.Node, c *plan.Component, o images.OS) (images.I
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
-	return images.Install{Repo: r.Repo, Packages: r.Packages,
-		Post: []string{"systemctl disable haproxy 2>/dev/null || true"}}, nil
+	repo, err := perconaRepoOverride(r.Repo, c.Get("repo"))
+	if err != nil {
+		return images.Install{}, fmt.Errorf("%s: %w", c.Keyword, err)
+	}
+	pkgs := r.Packages
+	var post []string
+	if c.Get("repo") != "" {
+		// Another repository has other builds: take the newest one of the
+		// version asked for, as anydbver does.
+		pkgs = []string{"percona-haproxy"}
+		if v := c.Spec; v != "" && v != "latest" {
+			if o.Family == images.FamilyDebian {
+				// apt globs match from the start, and Percona's builds
+				// carry an epoch: resolve the version first.
+				pkgs = nil
+				re := "^([0-9]+:)?" + strings.ReplaceAll(v, ".", "\\.") + "([.-]|$)"
+				post = append(post, fmt.Sprintf(`apt-get update -q >/dev/null; v=$(apt-cache madison percona-haproxy | awk '{print $3}' | grep -E %s | head -1); [ -n "$v" ] || { echo "percona-haproxy %s is not in %s"; exit 1; }; DEBIAN_FRONTEND=noninteractive apt-get install -y -q "percona-haproxy=$v"`, shellQuote(re), v, c.Get("repo")))
+			} else {
+				pkgs = []string{"percona-haproxy-" + v + "*"}
+			}
+		}
+	}
+	post = append(post, "systemctl disable haproxy 2>/dev/null || true")
+	return images.Install{Repo: repo, Packages: pkgs, Post: post}, nil
+}
+
+// perconaRepoOverride points a repo.percona.com repository at another
+// Percona repository, by name, as percona-release enable <name> would:
+// repo=ppg-17 for the HAProxy build of Percona's PostgreSQL distribution.
+func perconaRepoOverride(r catalog.Repo, name string) (catalog.Repo, error) {
+	if name == "" {
+		return r, nil
+	}
+	cur := strings.TrimSuffix(r.Name, "-release")
+	if !strings.Contains(r.BaseURL, "repo.percona.com/"+cur+"/") {
+		return r, fmt.Errorf("repo=%s: the release does not come from a Percona repository", name)
+	}
+	if strings.ContainsAny(name, "/ \t") {
+		return r, fmt.Errorf("repo=%s: give a Percona repository name, such as pdpxc-84-lts or ppg-17", name)
+	}
+	r.BaseURL = strings.Replace(r.BaseURL, "repo.percona.com/"+cur+"/", "repo.percona.com/"+name+"/", 1)
+	r.Name = name + "-release"
+	return r, nil
 }
 
 func haproxyGaleraImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
