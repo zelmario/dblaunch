@@ -39,6 +39,21 @@ func buildPlan(g *globals, args []string, keep, fast bool) (*plan.Plan, error) {
 		}
 		return nil, &ExitError{Code: errs.ExitCode(), Err: errs}
 	}
+	if fast && !g.json {
+		var osNodes []string
+		for _, n := range p.Nodes {
+			if n.Provider == plan.ProviderOS {
+				osNodes = append(osNodes, n.Name)
+			}
+		}
+		if len(osNodes) > 0 {
+			verb := "runs"
+			if len(osNodes) > 1 {
+				verb = "run"
+			}
+			fmt.Fprintf(g.stderr, "Note: %s %s on a full OS: a keyword there has no image.\n", strings.Join(osNodes, ", "), verb)
+		}
+	}
 	return p, nil
 }
 
@@ -68,7 +83,7 @@ Run 'dblaunch deploy help keywords' for every keyword, and
 		},
 	}
 	c.Flags().BoolVar(&keep, "keep", false, "keep the existing namespace and add or update nodes")
-	c.Flags().BoolVar(&fast, "fast", false, "deploy every node from vendor images, no OS install")
+	c.Flags().BoolVar(&fast, "fast", false, "deploy from vendor images, no OS install (nodes with a keyword that has no image run a full OS)")
 	return c
 }
 
@@ -90,7 +105,7 @@ func planCmd(g *globals) *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&keep, "keep", false, "plan against the existing namespace")
-	c.Flags().BoolVar(&fast, "fast", false, "deploy every node from vendor images")
+	c.Flags().BoolVar(&fast, "fast", false, "plan vendor-image nodes (nodes with a keyword that has no image run a full OS)")
 	return c
 }
 

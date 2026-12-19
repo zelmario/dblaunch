@@ -22,7 +22,6 @@ func TestBuildExitCodes(t *testing.T) {
 		{"ps,master=node0", false, CodeUnknownOption, "points at the node itself"},
 		{"pg:docker-image pgbackrest", false, CodeImageMixed, "cannot share a node"},
 		{"pxc,docker-image", false, CodeUnknownOption, "has no image-based deploy"},
-		{"pxc", true, CodeUnknownOption, "has no image-based deploy"},
 		{"os:el11 ps", false, CodeUnknownVersion, "unknown OS"},
 		{"provider:lxd ps", false, CodeUnknownOption, "unknown provider"},
 		{"haproxy-pg:node1,node5 node1 pg", false, CodeUnknownOption, "node5"},
@@ -88,6 +87,19 @@ func TestClosestIsDeterministic(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		if got := closest("bar", []string{"os", "k3d", "barman", "pmm", "pg", "pxc"}); got != first {
 			t.Fatalf("closest changed: %q then %q", first, got)
+		}
+	}
+}
+
+func TestFastFallsBackToOSNodes(t *testing.T) {
+	p, perr := Build(strings.Fields("ps:8.4 node1 ps:8.4,master=node0 node2 percona-proxysql:master=node0"), Options{Namespace: "t", Fast: true})
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	want := []string{ProviderImage, ProviderImage, ProviderOS}
+	for i, n := range p.Nodes {
+		if n.Provider != want[i] {
+			t.Errorf("%s: provider %s, want %s", n.Name, n.Provider, want[i])
 		}
 	}
 }

@@ -100,6 +100,8 @@ Each row needs a `verify` check and a harness case.
 
 ### 2.4 Mixed deploys
 
+With `--fast`, a node runs from images when every keyword on it has one. A node with a keyword that has no image (`pbm`, `percona-proxysql`, `pgbouncer`...) runs a full OS, and the deploy says which nodes. An explicit `docker-image` on such a keyword is still an error (exit 8).
+
 Several keywords on one node, docker-image nodes, OS nodes and k3d nodes in one deploy, any number of nodes, and a different OS per node all work together.
 
 ## 3. Not part of the contract

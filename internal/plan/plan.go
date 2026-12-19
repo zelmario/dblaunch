@@ -145,6 +145,12 @@ func Build(args []string, o Options) (*Plan, *Errors) {
 }
 
 func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node {
+	if o.Fast && !fastNode(dn) {
+		// --fast runs from images where every keyword of the node has
+		// one; a node with a keyword that has none (pbm, proxysql,
+		// pgbouncer...) is a full OS node, as without --fast.
+		o.Fast = false
+	}
 	n := &Node{Name: dn.Name, Index: dn.Index, OS: keywords.DefaultOS, Provider: ProviderOS}
 	image, osNode, k8s := false, false, false
 	var osTyped string
@@ -217,6 +223,27 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 		}
 	}
 	return n
+}
+
+// fastNode reports whether every keyword of a node can run from an image.
+func fastNode(dn dsl.Node) bool {
+	for _, t := range dn.Tokens {
+		kw, ok := keywords.Lookup(t.Keyword)
+		if !ok {
+			continue
+		}
+		switch kw.Kind {
+		case keywords.Meta, keywords.K8s, keywords.ImageOnly:
+			continue
+		}
+		if kw.Name == "coroot-client" {
+			continue
+		}
+		if !kw.Image {
+			return false
+		}
+	}
+	return true
 }
 
 func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, defined map[int]bool, keep bool, errs *Errors) *Component {
