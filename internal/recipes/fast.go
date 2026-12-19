@@ -200,6 +200,14 @@ func mysqlFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []str
 	if v == "" || atLeast(v, "8.4") {
 		cmd = append(cmd, "--loose-mysql-native-password=ON")
 	}
+	if c.Has("group-replication") {
+		// The same settings as on an OS node, as server options.
+		for _, l := range strings.Split(grFillConfig(grConfig(n, c, mysqlVersion(c)), x, n, c), "\n") {
+			if l != "" {
+				cmd = append(cmd, "--"+l)
+			}
+		}
+	}
 	return env, nil, cmd
 }
 
@@ -224,6 +232,10 @@ chmod 600 /root/.my.cnf
 			return err
 		},
 	})
+	if c.Has("group-replication") {
+		grSteps(g, x, n, c)
+		return
+	}
 	src := c.Get("master")
 	if src == "" {
 		return

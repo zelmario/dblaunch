@@ -1,0 +1,10 @@
+# Kubernetes combinations: minutes each, run alone.
+#   CORPUS=tools/matrix/k8s.txt tools/corpus/run.sh -b dblaunch -n k8smatrix
+k8s-pxc-backup      | k3d k8s-minio cert-manager k8s-pxc:1.20.0,replicas=3,s3=minio
+k8s-pxc-proxysql    | k3d cert-manager k8s-pxc:1.20.0,replicas=3,proxysql
+k8s-psmdb-sharded   | k3d cert-manager k8s-minio k8s-psmdb:1.23.1,replicas=3,shards=1,s3=minio
+k8s-pg-backup       | k3d cert-manager k8s-minio k8s-pg:3.1.0,replicas=2,s3=minio
+k8s-ps              | k3d cert-manager k8s-ps:replicas=3
+k8s-crunchy         | k3d crunchy:replicas=2
+k8s-cnpg            | k3d k8s-cnpg:1.30.1,replicas=3
+k8s-pmm-pxc         | k3d cert-manager k8s-pmm k8s-pxc:1.20.0,replicas=1

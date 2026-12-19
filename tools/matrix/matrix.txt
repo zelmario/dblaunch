@@ -1,0 +1,68 @@
+# Combination matrix: wider than the corpus, run with
+#   CORPUS=tools/matrix/matrix.txt tools/corpus/run.sh -b dblaunch -n matrix
+# Format: <name> | <deploy arguments>
+
+# MySQL family: versions, GTID modes, engines, operating systems
+ps57-el8            | os:el8 ps:5.7 node1 os:el8 ps:5.7,master=node0
+ps80-async          | ps:8.0 node1 ps:8.0,master=node0 node2 ps:8.0,master=node0
+ps80-nogtid         | ps:8.0,nogtid node1 ps:8.0,master=node0,nogtid
+ps84-rocksdb        | ps:8.4,rocksdb node1 ps:8.4,master=node0,rocksdb
+ps84-jammy          | os:jammy ps:8.4 node1 os:jammy ps:8.4,master=node0
+ps84-gr             | ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,group-replication,master=node0
+ps80-gr-router      | ps:8.0,group-replication node1 ps:8.0,group-replication,master=node0 node2 ps:8.0,group-replication,master=node0 node3 ps:8.0,mysql-router,master=node0
+ps84-chain          | ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node1
+ps84-pxb-pmm        | pmm:3.7.0,docker-image,port=12443 node1 ps:8.4 pxb pmm-client:3.7.0-7,server=node0:8443 node2 ps:8.4,master=node1 pxb pmm-client:3.7.0-7,server=node0:8443
+ps84-proxysql-sb    | ps:8.4 node1 ps:8.4,master=node0 node2 percona-proxysql:master=node0 node3 ps:8.4 sysbench:latest,mysql=node2,port=6033,oltprw
+mysql80-async       | mysql:8.0 node1 mysql:8.0,master=node0
+mysql84-gr          | mysql:8.4,group-replication node1 mysql:8.4,group-replication,master=node0 node2 mysql:8.4,group-replication,master=node0
+mysql84-router      | mysql:8.4,group-replication node1 mysql:8.4,group-replication,master=node0 node2 mysql:8.4,group-replication,master=node0 node3 mysql:8.4,mysql-router,master=node0
+pxc57-el8           | os:el8 pxc:5.7 node1 os:el8 pxc:5.7,master=node0,galera node2 os:el8 pxc:5.7,master=node0,galera
+pxc84               | pxc:8.4 node1 pxc:8.4,master=node0,galera node2 pxc:8.4,master=node0,galera
+pxc80-async-replica | pxc:8.0 node1 pxc:8.0,master=node0,galera node2 pxc:8.0,master=node0,galera node3 ps:8.0,master=node0
+pxc80-proxysql      | pxc:8.0 node1 pxc:8.0,master=node0,galera node2 pxc:8.0,master=node0,galera node3 percona-proxysql:master=node0
+pxc80-jammy         | os:jammy pxc:8.0 node1 os:jammy pxc:8.0,master=node0,galera node2 os:jammy pxc:8.0,master=node0,galera
+mariadb106-async    | mariadb:10.6 node1 mariadb:10.6,master=node0
+mariadb1011-galera  | mariadb:10.11,galera node1 mariadb:10.11,master=node0,galera node2 mariadb:10.11,master=node0,galera
+mariadb-noble       | os:noble mariadb:11.4 node1 os:noble mariadb:11.4,master=node0
+mariadb-pmm         | pmm:3.7.0,docker-image,port=12443 node1 mariadb:11.4 pmm-client:3.7.0-7,server=node0:8443
+
+# PostgreSQL family
+pg13-streaming      | pg:13 node1 pg:13,master=node0
+pg14-streaming      | pg:14 node1 pg:14,master=node0
+pg15-streaming      | pg:15 node1 pg:15,master=node0
+pg16-streaming      | pg:16 node1 pg:16,master=node0
+pg18-streaming      | pg:18 node1 pg:18,master=node0 node2 pg:18,master=node0
+pg17-logical        | pg:17,wal=logical node1 pg:17,master=node0,logical-db=postgres
+pg17-noble          | os:noble pg:17 node1 os:noble pg:17,master=node0
+ppg16-streaming     | ppg:16 node1 ppg:16,master=node0
+ppg17-tde           | ppg:17,tde node1 ppg:17,tde,master=node0
+patroni-pg16        | pg:16 patroni node1 pg:16,master=node0 patroni:master=node0 node2 pg:16,master=node0 patroni:master=node0
+patroni-ppg18       | ppg:18 patroni node1 ppg:18,master=node0 patroni:master=node0 node2 ppg:18,master=node0 patroni:master=node0
+patroni-jammy       | os:jammy ppg:17 patroni node1 os:jammy ppg:17,master=node0 patroni:master=node0 node2 os:jammy ppg:17,master=node0 patroni:master=node0
+patroni-pgbr-minio  | node0 minio:docker-image node1 ppg:17 patroni pgbackrest:s3=node0 node2 ppg:17,master=node1 patroni:master=node1 pgbackrest:s3=node0 node3 ppg:17,master=node1 patroni:master=node1 pgbackrest:s3=node0
+patroni-pmm         | pmm:3.7.0,docker-image,port=12443 node1 ppg:17 patroni pmm-client:3.7.0-7,server=node0:8443 node2 ppg:17,master=node1 patroni:master=node1 pmm-client:3.7.0-7,server=node0:8443 node3 ppg:17,master=node1 patroni:master=node1 pmm-client:3.7.0-7,server=node0:8443
+pg-pgbouncer        | pg:17 node1 pg:17,master=node0 node2 pgbouncer:node0
+repmgr-pg16         | pg:16 repmgr node1 pg:16,master=node0 repmgr node2 pg:16,master=node0 repmgr
+barman-pg17-stream  | pg:17 node1 barman:source=node0,method=streaming-only
+pg-pmm              | pmm:3.7.0,docker-image,port=12443 node1 pg:17 pmm-client:3.7.0-7,server=node0:8443 node2 pg:17,master=node1 pmm-client:3.7.0-7,server=node0:8443
+
+# MongoDB family
+psmdb60-rs          | psmdb:6.0,replica-set=rs0 node1 psmdb:6.0,replica-set=rs0,master=node0 node2 psmdb:6.0,replica-set=rs0,master=node0
+psmdb70-rs          | psmdb:7.0,replica-set=rs0 node1 psmdb:7.0,replica-set=rs0,master=node0 node2 psmdb:7.0,replica-set=rs0,master=node0
+psmdb80-single      | psmdb:8.0
+mongodb70-rs        | mongodb:7.0,replica-set=rs0 node1 mongodb:7.0,replica-set=rs0,master=node0 node2 mongodb:7.0,replica-set=rs0,master=node0
+mongodb80-rs        | mongodb:8.0,replica-set=rs0 node1 mongodb:8.0,replica-set=rs0,master=node0 node2 mongodb:8.0,replica-set=rs0,master=node0
+psmdb70-sharded     | node0 psmdb:7.0,replica-set=rs0,role=shard node1 psmdb:7.0,replica-set=rs0,role=shard,master=node0 node2 psmdb:7.0,replica-set=rs0,role=shard,master=node0 node3 psmdb:7.0,replica-set=cfg0,role=cfg node4 psmdb:7.0 mongos-cfg:cfg0/node3 mongos-shard:rs0/node0,node1,node2
+psmdb-pbm-pmm       | minio:docker-image node1 pmm:3.7.0,docker-image,port=12443 node2 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node3 psmdb:8.0,replica-set=rs0,master=node2 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node4 psmdb:8.0,replica-set=rs0,master=node2 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443
+psmdb-jammy         | os:jammy psmdb:8.0,replica-set=rs0 node1 os:jammy psmdb:8.0,replica-set=rs0,master=node0 node2 os:jammy psmdb:8.0,replica-set=rs0,master=node0
+psmdb-ldap-rs       | ldap node1 ldap-master:default psmdb:8.0,replica-set=rs0 node2 ldap-master:default psmdb:8.0,replica-set=rs0,master=node1
+
+# Mixed environments
+mixed-all-pmm       | pmm:3.7.0,docker-image,port=12443 node1 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0 pmm-client:3.7.0-7,server=node0:8443 node3 ppg:17 pmm-client:3.7.0-7,server=node0:8443 node4 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443 node5 mariadb:11.4 pmm-client:3.7.0-7,server=node0:8443
+mixed-minio-backups | minio:docker-image node1 pg:17 pgbackrest:s3=node0 node2 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup
+
+# Vendor images (--fast style, per node)
+fast-pg-streaming   | pg:17,docker-image node1 pg:17,docker-image,master=node0
+fast-psmdb-rs       | psmdb:8.0,docker-image,replica-set=rs0 node1 psmdb:8.0,docker-image,replica-set=rs0,master=node0 node2 psmdb:8.0,docker-image,replica-set=rs0,master=node0
+fast-mariadb        | mariadb:11.4,docker-image node1 mariadb:11.4,docker-image,master=node0
+fast-ps-gr          | ps:8.4,docker-image,group-replication node1 ps:8.4,docker-image,group-replication,master=node0 node2 ps:8.4,docker-image,group-replication,master=node0
