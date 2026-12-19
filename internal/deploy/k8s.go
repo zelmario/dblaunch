@@ -172,6 +172,10 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 				}
 				return k8s.Query(ctx, kc, c)
 			}})
+		if c.Get("sql") != "" {
+			g.Add(engine.Step{ID: k8sStepID(n, c, "sql"), Node: n.Name, Deps: []string{k8sStepID(n, c, "ready")}, Timeout: 30 * time.Minute,
+				Run: func(ctx context.Context) error { return k8s.LoadSQL(ctx, kc, o.Scope, c) }})
+		}
 		prev = install
 	}
 	return nil

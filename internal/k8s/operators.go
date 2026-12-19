@@ -375,9 +375,6 @@ func majorMinor(v string) string {
 }
 
 func installCNPG(ctx context.Context, kc string, c *plan.Component, ns, ver string) error {
-	if c.Get("sql") != "" {
-		return fmt.Errorf("k8s-cnpg:sql= is not supported by this build yet")
-	}
 	manifest, err := fetch(ctx, "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v"+ver+"/cnpg-"+ver+".yaml")
 	if err != nil {
 		return err
@@ -475,35 +472,34 @@ func podBy(ctx context.Context, kc, ns, selector string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// pgPod returns the pod and container of a PostgreSQL operator cluster's
+// primary. A standby has no primary: any instance answers read-only.
+func pgPod(ctx context.Context, kc string, c *plan.Component) (string, string, error) {
+	ns, name := Namespace(c), ClusterNameOf(c)
+	if c.Keyword == "cloudnative-pg-operator" {
+		p, err := podBy(ctx, kc, ns, "cnpg.io/cluster="+name+",cnpg.io/instanceRole=primary")
+		return p, "postgres", err
+	}
+	sel := "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/role in (master,primary)"
+	if c.Has("standby") {
+		sel = "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/data=postgres"
+	}
+	p, err := podBy(ctx, kc, ns, sel)
+	return p, "database", err
+}
+
 // Query proves the database answers: it runs a query in the primary pod.
 func Query(ctx context.Context, kc string, c *plan.Component) error {
 	ns, name := Namespace(c), ClusterNameOf(c)
 	var pod, container string
 	var cmd []string
 	switch c.Keyword {
-	case "percona-postgresql-operator":
-		sel := "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/role in (master,primary)"
-		if c.Has("standby") {
-			// A standby has no primary: any instance answers read-only.
-			sel = "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/data=postgres"
-		}
-		p, err := podBy(ctx, kc, ns, sel)
+	case "percona-postgresql-operator", "crunchy-postgres-operator", "cloudnative-pg-operator":
+		p, ctr, err := pgPod(ctx, kc, c)
 		if err != nil {
 			return err
 		}
-		pod, container, cmd = p, "database", []string{"psql", "-tAc", "SELECT 1"}
-	case "crunchy-postgres-operator":
-		p, err := podBy(ctx, kc, ns, "postgres-operator.crunchydata.com/cluster="+name+",postgres-operator.crunchydata.com/role in (master,primary)")
-		if err != nil {
-			return err
-		}
-		pod, container, cmd = p, "database", []string{"psql", "-tAc", "SELECT 1"}
-	case "cloudnative-pg-operator":
-		p, err := podBy(ctx, kc, ns, "cnpg.io/cluster="+name+",cnpg.io/instanceRole=primary")
-		if err != nil {
-			return err
-		}
-		pod, container, cmd = p, "postgres", []string{"psql", "-tAc", "SELECT 1"}
+		pod, container, cmd = p, ctr, []string{"psql", "-tAc", "SELECT 1"}
 	case "percona-server-mongodb-operator":
 		sec := secretsName(ctx, kc, c, "{.spec.secrets.users}")
 		user, err := secret(ctx, kc, ns, sec, "MONGODB_DATABASE_ADMIN_USER")
@@ -635,11 +631,6 @@ func MinIOReady(ctx context.Context, kc string) error {
 // installCrunchy installs Crunchy's PGO from its published Helm chart (an
 // OCI artifact, so no git checkout) and applies a PostgresCluster.
 func installCrunchy(ctx context.Context, kc string, c *plan.Component, ns, ver string, t *S3Target) error {
-	for _, unsupported := range []string{"sql"} {
-		if c.Get(unsupported) != "" {
-			return fmt.Errorf("k8s-crunchy:%s= is not supported by this build yet", unsupported)
-		}
-	}
 	if _, err := run(ctx, helmEnv(kc), "helm", "upgrade", "--install", "pgo", "oci://registry.developers.crunchydata.com/crunchydata/pgo",
 		"--version", ver, "-n", ns, "--create-namespace",
 		// Watch only its namespace: Percona's PG operator, a fork, uses the

@@ -79,7 +79,10 @@ func ensureMirrors(ctx context.Context, s docker.Scope, cache string) (string, e
 		if strings.TrimSpace(out) == "" {
 			args := []string{"run", "-d", "--name", name, "--network", s.Network(),
 				"-v", m.name + ":/var/lib/registry",
-				"-e", "REGISTRY_PROXY_REMOTEURL=" + m.upstream}
+				"-e", "REGISTRY_PROXY_REMOTEURL=" + m.upstream,
+				// HTTP/1.1 upstream: ghcr.io resets long HTTP/2 blob
+				// streams (PROTOCOL_ERROR), and the pull starts over.
+				"-e", "GODEBUG=http2client=0"}
 			for k, v := range s.Labels("", "registry-mirror", "") {
 				args = append(args, "--label", k+"="+v)
 			}

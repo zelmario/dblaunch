@@ -60,6 +60,7 @@ A deploy succeeds only when the environment works. `verify` checks each item bel
 4. Default credentials and ports as in 1.2 item 8, so the commands in support notes keep working.
 5. `user=` and `password=` name a database user that exists with full privileges, and replication, proxies and tools connect as it. anydbver never creates a `user=` other than root, so its replicas fail to connect (`docs/ANYDBVER_ISSUES.md` 3.24).
 6. `start-db=0` installs and configures the server and leaves it stopped, on every database keyword.
+7. `sql=` loads a SQL file once the server answers: an http(s) URL, signed when it carries S3 keys (`https://KEY:SECRET@node0:9000/bucket/file.sql`), and `.gz` files uncompressed. On `k8s-cnpg` and `k8s-crunchy` it also takes a local file, dbLaunch downloads it and loads it into the primary pod. anydbver's operator script never loads it on Crunchy 2.x clusters and needs a helper the container does not have (`docs/analysis/06b-k8s-operator-notes.md` section 18).
 
 ### 2.2 Products
 
