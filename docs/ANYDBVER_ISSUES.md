@@ -79,6 +79,8 @@ Severity:
 | 3.19 | S2 | The first PXC node keeps `wsrep_node_name=pxc-cluster-node-1` and `gcomm://`. | `tools/galera_join` | Any PXC cluster | Set the node name and the full address on the first node. |
 | 3.20 | S3 | `haproxy-galera` node names are not rewritten to IPs, unlike `haproxy-pg`. | `anydbver.go:1345-1426` | `haproxy-galera:node1,node2` | Rewrite like the other lists, see 2.13. |
 | 3.21 | S2 | `haproxy-galera` checks backends with HTTP on port 9200 even when the PXC nodes have no `clustercheck`, so every backend is DOWN and port 3306 refuses connections. | `roles/haproxy` | `pxc:8.0 node1 pxc:8.0,master=node0,galera node2 haproxy-galera:node0,node1` | Use a TCP check when the backends do not run clustercheck. |
+| 3.22 | S1 | A deploy with `sysbench:oltprw` hangs in the task `benchmarks : install db packages` until the 28 minute command timeout, then fails. It failed both times out of two on the test box (Ubuntu 24.04 host, el8 nodes, anydbver v0.1.58). | `roles/benchmarks` | `ps:8.4 pxb sysbench:oltprw node1 ps:8.4,master=node0 node2 ps:8.4,master=node0 node3 percona-proxysql:master=node0 node4 percona-orchestrator:master=node0` | Find which package install waits (a prompt, a lock or a missing repo) and make it non-interactive. |
+| 3.23 | S1 | `pmm-admin add mysql` can run before pmm-agent is set up, and fails with "pmm-agent is running, but not set up. Please run `pmm-admin config` with --server-url flag." It failed once out of two identical deploys. | `roles/pmm-client` | `pmm:3.7.0,docker-image,port=12443 node1 pxc:8.0,clustercheck pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 ...` | Wait until `pmm-admin status` reports the agent connected before adding services. |
 
 ## 4. PostgreSQL family
 
@@ -105,6 +107,7 @@ Severity:
 | 4.19 | S3 | `pgbouncer` on Debian/Ubuntu points at `/var/log/pgbouncer` and `/var/run/pgbouncer`, which the package may not create **(code reading)**. | `roles/pgbouncer` | `os:jammy pgbouncer:node1` | Create the directories. |
 | 4.20 | S2 | The PostgreSQL Kerberos setup inserts `host all all 0.0.0.0/0 gss` as the first `pg_hba.conf` line, so every remote password login (pgbouncer, HAProxy checks, barman, an application user) now needs a Kerberos ticket and fails. | `tools/setup_pg_kerberos_samba.sh:41-51` | `pg,kerberos-server=node2` with any remote md5 client | List only the domain users in that line. |
 | 4.21 | S3 | PostgreSQL replication slots are created without reserving WAL. When two replicas take base backups at once, the second backup's checkpoint can invalidate the first replica's slot on PostgreSQL 17 (`max_slot_wal_keep_size` exceeded by a segment), and its `pg_basebackup` fails. | `tools/setup_postgresql_replication.sh:20-29` | Three replicas of one PG 17 primary | Create the slot with `immediately_reserve => true`. |
+| 4.22 | S2 | `ppg:17,tde` with `patroni` deploys without pg_tde and reports success: the pg_tde tasks are skipped when Patroni is set **(code reading)**. | `roles/postgresql/tasks/setup.yaml:105-107` | `ppg:17,tde patroni` | Fail with a message, or set up pg_tde through Patroni's parameters. |
 
 ## 5. MongoDB, ClickHouse and other node keywords
 
@@ -156,6 +159,9 @@ Severity:
 | 6.19 | S2 | In `--helm` mode, PMM and MinIO are never installed. PS helm forces cluster name `my-db` and installs without `--version`. | `run_k8s_operator.py:1846-1850`, `2774-2784` | `k8s-pg:helm k8s-minio` | Run the setup step in helm mode too. |
 | 6.20 | S3 | Smaller script bugs: `--smart-update` is inverted, the PG 1.x TLS yq has a `.+opspec` typo, the PXC `--proxysql` yq uses `,` instead of `|`, `sed s/: cluster1\>/` renames every matching value, `merge_cr_yaml` ignores yq failures, `info_mongo_operator` prints `mongo`, and the Loki datasource hard-codes `svc.cluster.local`. | `run_k8s_operator.py:636`, `1149`, `1297-1308`, `2016`, `2061`, `2302` | | Fix each. |
 | 6.21 | S3 | Each cached operator checkout makes 21 git round trips, then copies the full tree. Helm `repo update` runs every time. | `run_k8s_operator.py:192-257` | Any operator deploy | Shallow fetch of the tag, or fetch the two manifests directly. |
+| 6.22 | S2 | `docker-image` MySQL family nodes never set up asynchronous replication: `master=` is read only for Group Replication, so `mysql:8.4,docker-image node1 mysql:8.4,docker-image,master=node0` deploys two independent servers and reports success **(code reading)**. | `pkg/unmodified_docker/mysql.go`, `container.go:38-89` | `ps:8.4,docker-image node1 ps:8.4,docker-image,master=node0` | Configure the replica with `CHANGE REPLICATION SOURCE TO ... SOURCE_AUTO_POSITION=1`. |
+| 6.23 | S3 | `server-id=` on a `docker-image` MySQL node is read only to skip the node-number offset; its value is never used, so every such node gets server ID 1001 **(code reading)**. | `pkg/unmodified_docker/mysql.go:55-61` | `ps:8.4,docker-image,group-replication,server-id=42` | Pass the given value as `--server-id`. |
+| 6.24 | S3 | `entrypoint=` on a `docker-image` PostgreSQL node is replaced by anydbver's own scripts, so the user's file never runs **(code reading)**. | `pkg/unmodified_docker/postgresql.go:26-30` | `pg:17,docker-image,entrypoint=my.sh` | Run the user's file, or refuse the option. |
 
 ## 7. Version database and built-in tests
 
