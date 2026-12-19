@@ -24,6 +24,7 @@ pgbackrest-nfs      | nfs node1 pg nfs-client:server=node0 pgbackrest:repo=/mnt/
 haproxy-pg          | pg,clustercheck node1 pg:master=node0,clustercheck node2 haproxy-pg:node0,node1
 barman-rsync        | pg:17 node1 barman:source=node0
 barman-streaming    | os:el9 pg:16 node1 os:el9 barman:source=node0,method=streaming-only
+ppg-tde-wal         | ppg:17,tde,tde-wal node1 ppg:17,tde,tde-wal,master=node0
 
 # MongoDB family
 psmdb-rs-pbm        | psmdb:8.0,replica-set=rs0 pbm node1 psmdb:8.0,replica-set=rs0,master=node0 pbm node2 psmdb:8.0,replica-set=rs0,master=node0 pbm

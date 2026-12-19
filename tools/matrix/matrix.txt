@@ -36,6 +36,8 @@ pg17-logical        | pg:17,wal=logical node1 pg:17,master=node0,logical-db=post
 pg17-noble          | os:noble pg:17 node1 os:noble pg:17,master=node0
 ppg16-streaming     | ppg:16 node1 ppg:16,master=node0
 ppg17-tde           | ppg:17,tde node1 ppg:17,tde,master=node0
+ppg18-tde-vault     | ppg:18,tde=vault,tde-wal node1 ppg:18,tde=vault,tde-wal,master=node0
+ppg17-tde-jammy     | os:jammy ppg:17,tde,tde-wal node1 os:jammy ppg:17,tde,tde-wal,master=node0
 patroni-pg16        | pg:16 patroni node1 pg:16,master=node0 patroni:master=node0 node2 pg:16,master=node0 patroni:master=node0
 patroni-ppg18       | ppg:18 patroni node1 ppg:18,master=node0 patroni:master=node0 node2 ppg:18,master=node0 patroni:master=node0
 patroni-jammy       | os:jammy ppg:17 patroni node1 os:jammy ppg:17,master=node0 patroni:master=node0 node2 os:jammy ppg:17,master=node0 patroni:master=node0

@@ -59,6 +59,12 @@ func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, erro
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
+	if err := pgTDECheck(c); err != nil {
+		return images.Install{}, err
+	}
+	if pgTDE(c) != "" && hasKeyword(n, "patroni") {
+		return images.Install{}, fmt.Errorf("tde with patroni is not supported yet: Patroni owns the server configuration")
+	}
 	maj := pgMajor(c)
 	// The cluster is created in the image (Debian packages create it on
 	// install), so a deploy only configures and starts it.
@@ -69,7 +75,9 @@ func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, erro
 		initdb + `if [ ! -f "$DATA/PG_VERSION" ]; then su - postgres -c "$BIN/initdb -D $DATA" >/dev/null; fi; ` +
 			disableUnits(`"$SVC"`, "postgresql"),
 	}
-	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: withKerberosClient(c, o, r.Packages), Post: post}, nil
+	pkgs := append(withKerberosClient(c, o, r.Packages), pgTDEPackages(c, o)...)
+	post = append(pgTDEPost(c), post...)
+	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: pkgs, Post: post}, nil
 }
 
 func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -94,10 +102,15 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
 			script := pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c))
+			preload := pgTDEConf(c)
 			if hasKeyword(n, "repmgr") {
 				// repmgrd needs its library loaded, and pg_rewind hints.
+				preload = append(preload, "repmgr")
+				script = strings.Replace(script, "listen_addresses = '*'\n", "listen_addresses = '*'\nwal_log_hints = on\n", 1)
+			}
+			if len(preload) > 0 {
 				script = strings.Replace(script, "listen_addresses = '*'\n",
-					"listen_addresses = '*'\nshared_preload_libraries = 'repmgr'\nwal_log_hints = on\n", 1)
+					"listen_addresses = '*'\nshared_preload_libraries = '"+strings.Join(preload, ",")+"'\n", 1)
 			}
 			if hasKeyword(n, "pgbackrest") {
 				// Archive to pgBackRest from the first start, so its setup
@@ -109,6 +122,9 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			return err
 		},
 	})
+	if src == "" || logical {
+		pgTDESteps(g, x, n, c, configure)
+	}
 	if src == "" {
 		if c.Has("clustercheck") {
 			pgClustercheckSteps(g, x, n, c, configure)
@@ -125,12 +141,26 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	if c.Has("clustercheck") {
 		pgClustercheckSteps(g, x, n, c, replicate)
 	}
+	repDeps := []string{configure, StepID(src, srcComp.Keyword, "configure")}
+	if pgTDE(srcComp) != "" && srcComp.Get("master") == "" {
+		repDeps = append(repDeps, StepID(src, srcComp.Keyword, "tde"))
+	}
+	if logical && pgTDE(c) != "" {
+		repDeps = append(repDeps, StepID(n.Name, c.Keyword, "tde"))
+	}
 	g.Add(engine.Step{
-		ID: replicate, Node: n.Name, Timeout: 10 * time.Minute,
-		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
+		ID: replicate, Node: n.Name, Timeout: 10 * time.Minute, Deps: repDeps,
 		Run: func(ctx context.Context) error {
 			if logical {
 				return pgLogical(ctx, x, n.Name, src, c, pass)
+			}
+			if pgTDE(srcComp) != "" && pgTDE(c) == "" {
+				return fmt.Errorf("%s encrypts with pg_tde: add tde to %s too, so it can read the copy", src, n.Name)
+			}
+			if pgTDE(c) != "" {
+				if err := pgTDECopyKeys(ctx, x, src, n.Name, c); err != nil {
+					return err
+				}
 			}
 			return pgStreaming(ctx, x, n.Name, src, c, user, pass)
 		},
@@ -259,12 +289,21 @@ func pgStreaming(ctx context.Context, x *Ctx, replica, src string, c *plan.Compo
 	}
 	script := pgEnv(maj) + fmt.Sprintf(`systemctl stop "$SVC" 2>/dev/null || true
 rm -rf "$DATA"/*
-pg $BIN/pg_basebackup -h %s -U %s -D $DATA -S %s -X stream -R -c fast %s >/dev/null
+pg $BIN/%s -h %s -U %s -D $DATA -S %s -X stream -R -c fast %s >/dev/null
 systemctl enable --now "$SVC" >/dev/null 2>&1 || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
-`, src, user, slot, noSync)
+`, pgBasebackup(c), src, user, slot, noSync)
 	_, err := x.Exec(ctx, replica, script)
 	return err
+}
+
+// pgBasebackup is the base backup tool: pg_tde's own for an encrypted
+// replica, which can read and write encrypted WAL.
+func pgBasebackup(c *plan.Component) string {
+	if pgTDE(c) != "" {
+		return "pg_tde_basebackup"
+	}
+	return "pg_basebackup"
 }
 
 // pgVerifyStreaming proves streaming replication: the replica is in
@@ -362,6 +401,12 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	}}
 	if c.Get("kerberos-server") != "" {
 		checks = append(checks, kerberosPGCheck(x, n, c))
+	}
+	if pgTDE(c) != "" {
+		primary := c.Get("master") == "" || c.Get("wal") == "logical"
+		checks = append(checks, Check{Name: "a tde_heap table is encrypted with pg_tde", Run: func(ctx context.Context) error {
+			return pgTDEVerify(ctx, x, n.Name, c, primary)
+		}})
 	}
 	src := c.Get("master")
 	if src == "" || hasKeyword(n, "patroni") {
