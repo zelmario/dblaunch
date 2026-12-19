@@ -55,6 +55,9 @@ var fastRegistry = map[string]FastRecipe{}
 
 func registerFast(keyword string, r FastRecipe) { fastRegistry[keyword] = r }
 
+// HasFast reports whether a keyword can run from its image.
+func HasFast(keyword string) bool { _, ok := fastRegistry[keyword]; return ok }
+
 // LookupFast returns the image recipe of a keyword.
 func LookupFast(keyword string) (FastRecipe, bool) {
 	r, ok := fastRegistry[keyword]

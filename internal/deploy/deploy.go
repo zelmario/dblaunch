@@ -123,6 +123,13 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		for _, c := range n.Components {
 			r, ok := recipes.Lookup(c.Keyword)
 			if !ok {
+				if recipes.HasFast(c.Keyword) {
+					v := c.Spec
+					if v == "" {
+						v = "latest"
+					}
+					return nil, fmt.Errorf("%s: %s has no OS packages to install, it runs from its image: add ,docker-image (%s:%s,docker-image)", n.Name, c.Keyword, c.Keyword, v)
+				}
 				return nil, fmt.Errorf("%s: %s is not supported by this build yet", n.Name, c.Keyword)
 			}
 			if r.Image == nil {
