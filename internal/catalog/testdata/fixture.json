@@ -1,0 +1,518 @@
+{
+ "schema_version": 1,
+ "generated": "2026-12-18T00:00:00Z",
+ "products": {
+  "percona-server": {
+   "keyword": "percona-server",
+   "display": "Percona Server for MySQL",
+   "series": [
+    {
+     "name": "8.0",
+     "status": "eol"
+    },
+    {
+     "name": "8.4",
+     "status": "lts"
+    },
+    {
+     "name": "9.7",
+     "status": "lts"
+    }
+   ],
+   "releases": [
+    {
+     "version": "8.0.40-3",
+     "series": "8.0",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.0.40-3"
+     ]
+    },
+    {
+     "version": "8.0.40-31",
+     "series": "8.0",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.0.40-31"
+     ]
+    },
+    {
+     "version": "8.0.39-30",
+     "series": "8.0",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.0.39-30"
+     ]
+    },
+    {
+     "version": "8.4.1-1",
+     "series": "8.4",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.4.1-1"
+     ]
+    },
+    {
+     "version": "8.4.9-9",
+     "series": "8.4",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.4.9-9"
+     ]
+    },
+    {
+     "version": "8.4.10-10",
+     "series": "8.4",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.4.10-10"
+     ]
+    },
+    {
+     "version": "8.4.13-13",
+     "series": "8.4",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-8.4.13-13"
+     ]
+    },
+    {
+     "version": "8.0.40-3",
+     "series": "8.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.0.40-3"
+     ]
+    },
+    {
+     "version": "8.0.40-31",
+     "series": "8.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.0.40-31"
+     ]
+    },
+    {
+     "version": "8.0.39-30",
+     "series": "8.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.0.39-30"
+     ]
+    },
+    {
+     "version": "8.4.1-1",
+     "series": "8.4",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.4.1-1"
+     ]
+    },
+    {
+     "version": "8.4.9-9",
+     "series": "8.4",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.4.9-9"
+     ]
+    },
+    {
+     "version": "8.4.10-10",
+     "series": "8.4",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.4.10-10"
+     ]
+    },
+    {
+     "version": "8.4.13-13",
+     "series": "8.4",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.4.13-13"
+     ]
+    },
+    {
+     "version": "8.4.13-13",
+     "series": "8.4",
+     "os": "el9",
+     "arch": "aarch64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.4.13-13"
+     ]
+    },
+    {
+     "version": "9.7.1-1",
+     "series": "9.7",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-9.7.1-1"
+     ]
+    }
+   ]
+  },
+  "postgresql": {
+   "keyword": "postgresql",
+   "display": "PostgreSQL",
+   "series": [
+    {
+     "name": "13",
+     "status": "eol"
+    },
+    {
+     "name": "17",
+     "status": "ga"
+    },
+    {
+     "name": "18",
+     "status": "ga"
+    },
+    {
+     "name": "19",
+     "status": "ga"
+    }
+   ],
+   "releases": [
+    {
+     "version": "17.2-1",
+     "series": "17",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-17.2-1"
+     ]
+    },
+    {
+     "version": "17.10-1",
+     "series": "17",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-17.10-1"
+     ]
+    },
+    {
+     "version": "18.1-1",
+     "series": "18",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-18.1-1"
+     ]
+    },
+    {
+     "version": "19.0-1",
+     "series": "19",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-19.0-1"
+     ]
+    },
+    {
+     "version": "18.1-1",
+     "series": "18",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-18.1-1"
+     ]
+    },
+    {
+     "version": "13.20-1",
+     "series": "13",
+     "os": "el8",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el8"
+     },
+     "packages": [
+      "pkg-13.20-1"
+     ]
+    }
+   ]
+  },
+  "percona-server-mongodb": {
+   "keyword": "percona-server-mongodb",
+   "display": "Percona Server for MongoDB",
+   "series": [
+    {
+     "name": "7.0",
+     "status": "lts"
+    },
+    {
+     "name": "8.0",
+     "status": "lts"
+    },
+    {
+     "name": "8.3",
+     "status": "preview"
+    }
+   ],
+   "releases": [
+    {
+     "version": "8.0.4-1",
+     "series": "8.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.0.4-1"
+     ]
+    },
+    {
+     "version": "8.0.12-4",
+     "series": "8.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.0.12-4"
+     ]
+    },
+    {
+     "version": "8.3.1-1",
+     "series": "8.3",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-8.3.1-1"
+     ]
+    },
+    {
+     "version": "7.0.20-11",
+     "series": "7.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-7.0.20-11"
+     ]
+    }
+   ]
+  },
+  "pmm-client": {
+   "keyword": "pmm-client",
+   "display": "PMM Client",
+   "series": [
+    {
+     "name": "2",
+     "status": "eol"
+    },
+    {
+     "name": "3",
+     "status": "ga"
+    }
+   ],
+   "releases": [
+    {
+     "version": "2.44.1-1",
+     "series": "2",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-2.44.1-1"
+     ]
+    },
+    {
+     "version": "3.4.0-1",
+     "series": "3",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-3.4.0-1"
+     ]
+    },
+    {
+     "version": "3.12.0-1",
+     "series": "3",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-3.12.0-1"
+     ]
+    }
+   ]
+  },
+  "preview-only": {
+   "keyword": "preview-only",
+   "display": "Preview only",
+   "series": [
+    {
+     "name": "1.0",
+     "status": "preview"
+    }
+   ],
+   "releases": [
+    {
+     "version": "1.0.0-1",
+     "series": "1.0",
+     "os": "el9",
+     "arch": "x86_64",
+     "repo": {
+      "kind": "rpm",
+      "name": "test",
+      "base_url": "https://example.invalid/el9"
+     },
+     "packages": [
+      "pkg-1.0.0-1"
+     ]
+    }
+   ]
+  }
+ }
+}

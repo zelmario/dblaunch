@@ -1,0 +1,16 @@
+{
+ "_comment": "Hand-curated series status per product (lts, ga, preview, eol). Reviewed 2026-12-18 against vendor lifecycle pages and docs/PARITY_SEED.md. A series found in the repositories but missing here is eol when older than the newest series listed, ga when newer. Products not listed here mark every series ga.",
+ "percona-server": {"5.5": "eol", "5.6": "eol", "5.7": "eol", "8.0": "eol", "8.1": "eol", "8.2": "eol", "8.3": "eol", "8.4": "lts", "9.7": "lts"},
+ "percona-xtradb-cluster": {"5.6": "eol", "5.7": "eol", "8.0": "eol", "8.1": "eol", "8.2": "eol", "8.3": "eol", "8.4": "lts", "9.7": "preview"},
+ "mysql": {"5.5": "eol", "5.6": "eol", "5.7": "eol", "8.0": "eol", "8.1": "eol", "8.2": "eol", "8.3": "eol", "8.4": "lts", "9.0": "eol", "9.1": "eol", "9.2": "eol", "9.3": "eol", "9.4": "eol", "9.5": "eol", "9.6": "eol", "9.7": "lts", "26.7": "ga", "26.10": "ga"},
+ "percona-server-mongodb": {"3.6": "eol", "4.0": "eol", "4.2": "eol", "4.4": "eol", "5.0": "eol", "6.0": "eol", "7.0": "lts", "8.0": "lts", "8.3": "preview"},
+ "mongodb": {"4.4": "eol", "5.0": "eol", "6.0": "eol", "7.0": "lts", "8.0": "lts", "8.2": "ga", "8.3": "ga", "9.0": "lts"},
+ "percona-backup-mongodb": {"1": "eol", "2": "ga"},
+ "postgresql": {"9.5": "eol", "9.6": "eol", "10": "eol", "11": "eol", "12": "eol", "13": "eol", "14": "ga", "15": "ga", "16": "ga", "17": "ga", "18": "ga", "19": "ga"},
+ "percona-postgresql": {"11": "eol", "12": "eol", "13": "eol", "14": "ga", "15": "ga", "16": "ga", "17": "ga", "18": "ga", "19": "ga"},
+ "mariadb": {"10.5": "eol", "10.6": "lts", "10.7": "eol", "10.8": "eol", "10.9": "eol", "10.10": "eol", "10.11": "lts", "11.0": "eol", "11.1": "eol", "11.2": "eol", "11.3": "eol", "11.4": "lts", "11.5": "eol", "11.6": "eol", "11.7": "eol", "11.8": "lts", "12.0": "eol", "12.1": "eol", "12.2": "eol", "12.3": "lts", "13.0": "ga", "13.1": "preview"},
+ "clickhouse": {"25.3": "eol", "25.8": "eol", "26.3": "lts", "26.4": "eol", "26.5": "eol", "26.6": "eol", "26.7": "eol", "26.8": "lts", "26.9": "ga", "26.10": "ga", "26.11": "ga"},
+ "percona-xtrabackup": {"2.4": "eol", "8.0": "eol", "8.1": "eol", "8.2": "eol", "8.3": "eol", "8.4": "lts", "9.7": "lts"},
+ "pmm-client": {"1": "eol", "2": "eol", "3": "ga"},
+ "percona-search-mongodb": {"1.70": "ga", "1.79": "ga"}
+}
