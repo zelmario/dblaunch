@@ -149,3 +149,6 @@ The full output holds 20,908 releases: 12.5 MB of JSON, 0.26 MB gzip compressed.
 10. **ClickHouse on el7:** the rpm repository is not OS specific, so el7 gets every ClickHouse release, although anydbver lists none for el7. Whether those binaries run on el7 is not verified.
 11. **Unpinned helpers:** `mongosh`, `mongodb-database-tools`, `galera-4` and `postgresql-common` are pinned to the newest build at generation time, not to a build that belongs to the release.
 12. xz-compressed metadata is not supported. No vendor in the table uses it today.
+13. **sles15** is not scanned. anydbver deploys `os:sles15 pg:17`, so the PGDG SUSE repository (`zypp.postgresql.org`) must be added before Phase 2 ends. Until then `plan os:sles15 pg:17` stops with exit 7.
+
+Gaps 1, 7, 9 and 13 block parity with anydbver (CLAUDE.md rule 5) and are tracked for Phase 2.

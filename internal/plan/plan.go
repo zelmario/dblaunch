@@ -4,6 +4,7 @@
 package plan
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -352,6 +353,10 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 				spec = ""
 			}
 			r, err := o.Catalog.Resolve(c.Keyword, spec, n.OS, o.Arch)
+			if errors.Is(err, catalog.ErrUnknownProduct) {
+				// Not in the catalogue yet: its recipe picks the version.
+				continue
+			}
 			if err != nil {
 				errs.add(CodeUnknownVersion, n.Name+": "+err.Error(), "")
 				continue

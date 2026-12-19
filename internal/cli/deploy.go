@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,13 +11,23 @@ import (
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
-func buildPlan(g *globals, args []string, keep, fast bool) (*plan.Plan, error) {
+// buildPlan validates deploy arguments. With needCatalog, a missing
+// catalogue is an error; otherwise versions are left unresolved.
+func buildPlan(g *globals, args []string, keep, fast, needCatalog bool) (*plan.Plan, error) {
 	if g.provider == "docker-image" {
 		fast = true
 	}
-	p, errs := plan.Build(args, plan.Options{
-		Namespace: g.scope().Namespace, Fast: fast, Arch: g.arch(), Keep: keep,
-	})
+	o := plan.Options{Namespace: g.scope().Namespace, Fast: fast, Arch: g.arch(), Keep: keep}
+	cat, err := loadCatalog()
+	switch {
+	case err == nil:
+		o.Catalog = cat
+	case errors.Is(err, errNoCatalog) && !needCatalog:
+		fmt.Fprintln(g.stderr, "Warning: versions are not resolved: no version catalogue, run 'dblaunch update'")
+	default:
+		return nil, exitf(plan.CodeNotConfigured, "Error: %v", err)
+	}
+	p, errs := plan.Build(args, o)
 	if errs != nil {
 		if g.json {
 			_ = g.printJSON(errs)
@@ -45,7 +56,7 @@ Run 'dblaunch deploy help keywords' for every keyword, and
 			if len(args) > 0 && args[0] == "help" {
 				return deployHelp(g, args[1:])
 			}
-			if _, err := buildPlan(g, args, keep, fast); err != nil {
+			if _, err := buildPlan(g, args, keep, fast, true); err != nil {
 				return err
 			}
 			return notYet("deploy")
@@ -62,7 +73,7 @@ func planCmd(g *globals) *cobra.Command {
 		Use:   "plan [deploy arguments]",
 		Short: "Show what a deploy would create, without creating anything",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			p, err := buildPlan(g, args, keep, fast)
+			p, err := buildPlan(g, args, keep, fast, false)
 			if err != nil {
 				return err
 			}

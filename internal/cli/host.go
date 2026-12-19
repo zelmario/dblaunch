@@ -192,25 +192,6 @@ func shellCmd(g *globals) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error { return notYet("shell") }}
 }
 
-func updateCmd(g *globals) *cobra.Command {
-	return &cobra.Command{Use: "update [program]", Short: "Download the newest version catalogue",
-		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error { return notYet("update") }}
-}
-
-func versionsCmd(g *globals) *cobra.Command {
-	var osName, arch string
-	var latest, all bool
-	c := &cobra.Command{Use: "versions [software]", Short: "List the versions dblaunch can deploy",
-		Args: cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error { return notYet("versions") }}
-	c.Flags().StringVar(&osName, "os", "", "only this OS")
-	c.Flags().StringVar(&arch, "arch", "", "only this architecture")
-	c.Flags().BoolVar(&latest, "latest", false, "only the newest version of each series")
-	c.Flags().BoolVar(&all, "all", false, "every version, end of life included")
-	return c
-}
-
 func testCmd(g *globals) *cobra.Command {
 	var skipOS, registryCache string
 	c := &cobra.Command{Use: "test <name|all|list>", Short: "Run the built-in deploy tests",
