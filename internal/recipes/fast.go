@@ -253,6 +253,9 @@ chmod 600 /root/.my.cnf
 	}
 	srcComp := mysqlComponent(x.Node(src))
 	if srcComp == nil {
+		srcComp = pxcComponent(x.Node(src))
+	}
+	if srcComp == nil {
 		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "replicate"), Node: n.Name, Deps: []string{configure},
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no MySQL server to replicate from", src) }})
 		return

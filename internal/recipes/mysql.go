@@ -125,6 +125,10 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	}
 	srcComp := mysqlComponent(x.Node(src))
 	if srcComp == nil {
+		// A replica of a PXC cluster member.
+		srcComp = pxcComponent(x.Node(src))
+	}
+	if srcComp == nil {
 		// plan validation guarantees a node; it may have no MySQL server.
 		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "replicate"), Node: n.Name, Deps: []string{configure},
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no MySQL server to replicate from", src) }})
