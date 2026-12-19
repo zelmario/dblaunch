@@ -100,7 +100,11 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			if c.Has("group-replication") {
 				script = grFillConfig(script, x, n, c)
 			}
-			_, err := x.Exec(ctx, n.Name, script)
+			script, err := withOptsFileCnf(script, c)
+			if err != nil {
+				return err
+			}
+			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})

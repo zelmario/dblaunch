@@ -103,7 +103,11 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, mariadbConfigureScript(n, c, members, root == n.Name || !galera, pass, galera))
+			script, err := withOptsFileCnf(mariadbConfigureScript(n, c, members, root == n.Name || !galera, pass, galera), c)
+			if err != nil {
+				return err
+			}
+			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})

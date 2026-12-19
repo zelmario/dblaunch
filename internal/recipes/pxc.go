@@ -250,7 +250,11 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 				// with only the state file fails IST: it gets a full SST.
 				state = galeraState(x.Shared("galera/"+root, newUUID), bootstrap)
 			}
-			_, err := x.Exec(ctx, n.Name, state+pxcConfigureScript(n, c, members, bootstrap, pass))
+			script, err := withOptsFileCnf(state+pxcConfigureScript(n, c, members, bootstrap, pass), c)
+			if err != nil {
+				return err
+			}
+			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})

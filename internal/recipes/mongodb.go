@@ -96,7 +96,11 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, mongoConfigureScript(x, c, rs, user, pass, start))
+			script, err := mongoConfigureScript(x, c, rs, user, pass, start)
+			if err != nil {
+				return err
+			}
+			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})
@@ -159,7 +163,17 @@ func isMongosNode(n *plan.Node) bool {
 	return hasKeyword(n, "mongos-cfg") || hasKeyword(n, "mongos-shard")
 }
 
-func mongoConfigureScript(x *Ctx, c *plan.Component, rs, user, pass string, start bool) string {
+func mongoConfigureScript(x *Ctx, c *plan.Component, rs, user, pass string, start bool) (string, error) {
+	conf := mongoConfig(c, rs)
+	extra, err := readOptsFile(c)
+	if err != nil {
+		return "", err
+	}
+	if extra != "" {
+		if conf, err = mergeMongoYAML(conf, extra); err != nil {
+			return "", fmt.Errorf("%s: %w", c.Get("opts-file"), err)
+		}
+	}
 	uri := fmt.Sprintf("mongodb://%s:%s@127.0.0.1:27017/admin", urlEscape(user), urlEscape(pass))
 	var b strings.Builder
 	b.WriteString(`orig=/etc/mongod.conf.package
@@ -167,11 +181,11 @@ dbpath=$(awk '$1=="dbPath:"{print $2}' $orig); dbpath=${dbpath:-/var/lib/mongo}
 logpath=$(awk '$1=="path:"{print $2}' $orig); logpath=${logpath:-/var/log/mongodb/mongod.log}
 cat > /etc/mongod.conf <<'DBLAUNCH_CONF'
 `)
-	b.WriteString(mongoConfig(c, rs))
+	b.WriteString(conf)
 	b.WriteString("DBLAUNCH_CONF\n")
 	b.WriteString(`sed -i -e "s#DBLAUNCH_DBPATH#$dbpath#" -e "s#DBLAUNCH_LOGPATH#$logpath#" /etc/mongod.conf
 # Keep how the package's unit runs mongod (older units fork).
-awk '/^processManagement:/{f=1;print;next} f&&/^[^ ]/{f=0} f' $orig >> /etc/mongod.conf
+grep -q '^processManagement:' /etc/mongod.conf || awk '/^processManagement:/{f=1;print;next} f&&/^[^ ]/{f=0} f' $orig >> /etc/mongod.conf
 `)
 	if rs != "" {
 		fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/%s-keyfile\n", shellQuote(mongoKeyfile(x.Scope.Namespace, rs)), rs)
@@ -186,7 +200,7 @@ for i in $(seq 1 1200); do (exec 3<>/dev/tcp/127.0.0.1/27017) 2>/dev/null && exi
 echo "mongod is not listening on 27017"; tail -20 "$logpath"; exit 1
 `)
 	}
-	return b.String()
+	return b.String(), nil
 }
 
 // mongoInitiateScript initiates the replica set (when there is one) and

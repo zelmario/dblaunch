@@ -5,6 +5,9 @@ package plan
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -264,6 +267,24 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 				c.Refs = append(c.Refs, r)
 			}
 		}
+	}
+	for _, name := range []string{"opts-file", "entrypoint"} {
+		// Files read on this machine: resolved now, so the deploy reads
+		// the file plan checked.
+		f, set := c.Options[name]
+		if !set {
+			continue
+		}
+		abs, err := filepath.Abs(f)
+		if err == nil {
+			_, err = os.Stat(abs)
+		}
+		if f == "" || err != nil {
+			errs.add(CodeUnknownOption, fmt.Sprintf("%s: %s=%s: no such file on this machine", node, name, f),
+				"Give the path of a file on the machine that runs dblaunch. anydbver's bundled configs/ files are not part of dbLaunch.")
+			continue
+		}
+		c.Options[name] = abs
 	}
 	for _, def := range kw.Options {
 		if _, set := c.Options[def.Name]; !set && def.Default != "" && def.Kind != keywords.Flag &&
