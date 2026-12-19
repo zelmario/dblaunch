@@ -193,6 +193,7 @@ fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalct
 		b.WriteString("if [ ! -f /root/.my.cnf ]; then\nmysql -uroot <<'DBLAUNCH_SQL'\nSET sql_log_bin=0;\n")
 		fmt.Fprintf(&b, "SET PASSWORD FOR 'root'@'localhost' = PASSWORD(%s);\n", sqlString(pass))
 		fmt.Fprintf(&b, "GRANT ALL PRIVILEGES ON *.* TO 'root'@'%%' IDENTIFIED BY %s WITH GRANT OPTION;\n", sqlString(pass))
+		b.WriteString(mysqlUserSQL(c.Get("user"), pass, true))
 		b.WriteString("FLUSH PRIVILEGES;\nDBLAUNCH_SQL\nfi\n")
 	}
 	fmt.Fprintf(&b, "printf '[client]\\nuser=root\\npassword=%%s\\n' %s > /root/.my.cnf\nchmod 600 /root/.my.cnf\n", shellQuote(`"`+pass+`"`))

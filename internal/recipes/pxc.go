@@ -348,7 +348,9 @@ done
 		b.WriteString("if [ ! -f /root/.my.cnf ]; then\nmysql --no-defaults -uroot <<'DBLAUNCH_SQL'\n")
 		fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED BY %s;\n", sqlString(pass))
 		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY %s;\n", sqlString(pass))
-		b.WriteString("GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;\nDBLAUNCH_SQL\nfi\n")
+		b.WriteString("GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;\n")
+		b.WriteString(mysqlUserSQL(c.Get("user"), pass, false))
+		b.WriteString("DBLAUNCH_SQL\nfi\n")
 	}
 	// Joiners receive root's password from the donor with SST.
 	fmt.Fprintf(&b, "printf '[client]\\nuser=root\\npassword=%%s\\n' %s > /root/.my.cnf\nchmod 600 /root/.my.cnf\n", shellQuote(`"`+pass+`"`))

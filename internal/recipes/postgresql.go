@@ -250,8 +250,12 @@ fi
 `)
 	// root runs psql as postgres without a password.
 	esc := strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(pass)
-	fmt.Fprintf(&b, "printf '%%s\\n' %s %s > /root/.pgpass\nchmod 600 /root/.pgpass\n",
-		shellQuote("*:5432:*:"+escPgpass(user)+":"+esc), shellQuote("*:5432:replication:"+escPgpass(user)+":"+esc))
+	lines := []string{shellQuote("*:5432:*:" + escPgpass(user) + ":" + esc), shellQuote("*:5432:replication:" + escPgpass(user) + ":" + esc)}
+	if user != "postgres" {
+		// Subscriptions and tools that connect as postgres.
+		lines = append(lines, shellQuote("*:5432:*:postgres:"+esc))
+	}
+	fmt.Fprintf(&b, "printf '%%s\\n' %s > /root/.pgpass\nchmod 600 /root/.pgpass\n", strings.Join(lines, " "))
 	// The postgres OS user gets the same file, so pg_basebackup, pg_dump
 	// and subscriptions authenticate without a password in the command.
 	b.WriteString("h=$(getent passwd postgres | cut -d: -f6); cp /root/.pgpass \"$h/.pgpass\"; chown postgres: \"$h/.pgpass\"\n")
@@ -263,8 +267,14 @@ fi
 	b.WriteString(`systemctl enable --now "$SVC" >/dev/null 2>&1 || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
 `)
-	fmt.Fprintf(&b, "pg $BIN/psql -q -h /var/run/postgresql <<'DBLAUNCH_SQL'\nALTER USER %s WITH PASSWORD %s;\nDBLAUNCH_SQL\n",
-		pgIdent(user), sqlString(pass))
+	b.WriteString("pg $BIN/psql -X -q -v ON_ERROR_STOP=1 -h /var/run/postgresql <<'DBLAUNCH_SQL'\n")
+	if user != "postgres" {
+		// user= gets postgres's rights: replicas and tools connect as it.
+		fmt.Fprintf(&b, "SELECT 'CREATE ROLE %s LOGIN SUPERUSER REPLICATION' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)\\gexec\n",
+			strings.ReplaceAll(pgIdent(user), "'", "''"), sqlString(user))
+		fmt.Fprintf(&b, "ALTER USER postgres WITH PASSWORD %s;\n", sqlString(pass))
+	}
+	fmt.Fprintf(&b, "ALTER USER %s WITH PASSWORD %s;\nDBLAUNCH_SQL\n", pgIdent(user), sqlString(pass))
 	return b.String()
 }
 

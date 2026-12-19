@@ -69,3 +69,7 @@ fast-pg-streaming   | pg:17,docker-image node1 pg:17,docker-image,master=node0
 fast-psmdb-rs       | psmdb:8.0,docker-image,replica-set=rs0 node1 psmdb:8.0,docker-image,replica-set=rs0,master=node0 node2 psmdb:8.0,docker-image,replica-set=rs0,master=node0
 fast-mariadb        | mariadb:11.4,docker-image node1 mariadb:11.4,docker-image,master=node0
 fast-ps-gr          | ps:8.4,docker-image,group-replication node1 ps:8.4,docker-image,group-replication,master=node0 node2 ps:8.4,docker-image,group-replication,master=node0
+# user= and password= other than the defaults
+ps-custom-user      | ps:8.4,user=bob,password=Pa55word node1 ps:8.4,master=node0,user=bob,password=Pa55word
+pg-custom-user      | pg:17,user=bob,password=Pa55word node1 pg:17,master=node0,user=bob,password=Pa55word
+mariadb-custom-user | mariadb:11.4,user=bob,password=Pa55word node1 mariadb:11.4,master=node0,user=bob,password=Pa55word

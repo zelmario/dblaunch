@@ -186,9 +186,28 @@ SET sql_log_bin=0;
 	fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED BY %s;\n", sqlString(pass))
 	fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY %s;\n", sqlString(pass))
 	b.WriteString("GRANT ALL PRIVILEGES ON *.* TO 'root'@'%' WITH GRANT OPTION;\n")
+	b.WriteString(mysqlUserSQL(c.Get("user"), pass, false))
 	b.WriteString("DBLAUNCH_SQL\n")
 	fmt.Fprintf(&b, "printf '[client]\\nuser=root\\npassword=%%s\\n' %s > /root/.my.cnf\n", shellQuote(`"`+pass+`"`))
 	b.WriteString("chmod 600 /root/.my.cnf\nfi\n")
+	return b.String()
+}
+
+// mysqlUserSQL creates user= when it is not root, with root's privileges:
+// replication, proxies and tools connect as that user.
+func mysqlUserSQL(user, pass string, mariadb bool) string {
+	if user == "" || user == "root" {
+		return ""
+	}
+	var b strings.Builder
+	for _, h := range []string{"%", "localhost"} {
+		if mariadb {
+			fmt.Fprintf(&b, "GRANT ALL PRIVILEGES ON *.* TO %s@'%s' IDENTIFIED BY %s WITH GRANT OPTION;\n", sqlString(user), h, sqlString(pass))
+			continue
+		}
+		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS %s@'%s' IDENTIFIED BY %s;\n", sqlString(user), h, sqlString(pass))
+		fmt.Fprintf(&b, "GRANT ALL PRIVILEGES ON *.* TO %s@'%s' WITH GRANT OPTION;\n", sqlString(user), h)
+	}
 	return b.String()
 }
 
