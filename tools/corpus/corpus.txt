@@ -37,5 +37,18 @@ pmm3                | pmm:3.7.0,docker-image,port=12443 node1 ps:8.4 pmm-client:
 valkey-sentinel     | valkey:latest,docker-image node1 valkey:latest,docker-image,master=node0 node2 valkey:latest,docker-image,master=node0,sentinel
 clickhouse-shards   | clickhouse:26.8 node1 clickhouse:26.8,master=node0 node2 clickhouse:26.8,shard=2 node3 clickhouse:26.8,master=node2,shard=2
 
-# Kubernetes
+coroot-psmdb        | node0 coroot node1 psmdb:latest,replica-set=rs0 coroot-client:server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0
+mongot              | node0 os:el9 psmdb:8.3,replica-set=rs0 mongot node1 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot node2 os:el9 psmdb:8.3,replica-set=rs0,master=node0 mongot
+pmm-client-image    | pmm:3.7.0,docker-image,port=12443 node1 mysql:latest,docker-image node2 pmm-client:3.7.0,docker-image,server=node0,mysql=node1
+
+# One deploy per OS: PS, PG and PSMDB replication
+os-el9              | os:el9 ps:8.4 node1 os:el9 ps:8.4,master=node0 node2 os:el9 pg:17 node3 os:el9 pg:17,master=node2 node4 os:el9 psmdb:8.0,replica-set=rs0 node5 os:el9 psmdb:8.0,replica-set=rs0,master=node4
+os-el10             | os:el10 ps:8.4 node1 os:el10 ps:8.4,master=node0 node2 os:el10 pg:17 node3 os:el10 pg:17,master=node2 node4 os:el10 psmdb:8.0,replica-set=rs0 node5 os:el10 psmdb:8.0,replica-set=rs0,master=node4
+os-jammy            | os:jammy ps:8.4 node1 os:jammy ps:8.4,master=node0 node2 os:jammy pg:17 node3 os:jammy pg:17,master=node2 node4 os:jammy psmdb:8.0,replica-set=rs0 node5 os:jammy psmdb:8.0,replica-set=rs0,master=node4
+os-noble            | os:noble ps:8.4 node1 os:noble ps:8.4,master=node0 node2 os:noble pg:17 node3 os:noble pg:17,master=node2 node4 os:noble psmdb:8.0,replica-set=rs0 node5 os:noble psmdb:8.0,replica-set=rs0,master=node4
+os-bookworm         | os:bookworm ps:8.4 node1 os:bookworm ps:8.4,master=node0 node2 os:bookworm pg:17 node3 os:bookworm pg:17,master=node2 node4 os:bookworm psmdb:8.0,replica-set=rs0 node5 os:bookworm psmdb:8.0,replica-set=rs0,master=node4
+
+# Kubernetes (slow: minutes each)
 k8s-pg              | k3d cert-manager k8s-pg:3.1.0,replicas=1
+k8s-pg-standby      | k3d k8s-minio:latest,certs=self-signed cert-manager k8s-pg:2.7.0,replicas=1 k8s-pg:2.7.0,namespace=pgo1,standby,replicas=1
+k8s-operators       | k3d cert-manager k8s-minio k8s-psmdb:1.23.1,replicas=1,shards=0 k8s-pxc:1.20.0,replicas=1 k8s-cnpg:1.30.1,replicas=1
