@@ -10,7 +10,7 @@ pxc80               | pxc:8.0 node1 pxc:8.0,master=node0,galera node2 pxc:8.0,ma
 pxc57-el7           | os:el7 pxc:5.7 node1 os:el7 pxc:5.7,master=node0,galera node2 os:el7 pxc:5.7,master=node0
 pxc-haproxy         | pxc:8.0,clustercheck node1 pxc:8.0,master=node0,galera,clustercheck node2 pxc:8.0,master=node0,galera,clustercheck node3 haproxy-galera:node0,node1,node2 percona-haproxy:3.4
 mariadb-async       | mariadb:11.4 node1 mariadb:11.4,master=node0
-mariadb-galera      | mariadb:11.4 node1 mariadb:11.4,master=node0,galera node2 mariadb:11.4,master=node0,galera
+mariadb-galera      | mariadb:11.4,galera node1 mariadb:11.4,master=node0,galera node2 mariadb:11.4,master=node0,galera
 gr-router           | node0 ps:8.4,group-replication node1 ps:8.4,group-replication,master=node0 node2 ps:8.4,mysql-router,master=node0 node3 ps:8.4 sysbench:latest,mysql=node2,port=6446,oltprw
 ps-tools            | ps:8.4 pxb sysbench:oltprw node1 ps:8.4,master=node0 node2 ps:8.4,master=node0 node3 percona-proxysql:master=node0 node4 percona-orchestrator:master=node0
 

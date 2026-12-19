@@ -21,13 +21,27 @@ func init() {
 
 func isMariaDB(kw string) bool { return kw == "mariadb" }
 
+// mariadbInGalera tells whether a node is a Galera member: it has the
+// galera option, or it is the root other members point at with galera.
+func mariadbInGalera(p *plan.Plan, n *plan.Node, c *plan.Component) bool {
+	if c.Has("galera") {
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	_, members := galeraCluster(p, n.Name, isMariaDB)
+	return len(members) > 1
+}
+
 func mariadbImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
 	r := c.Release
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
 	pkgs := append([]string(nil), r.Packages...)
-	if c.Has("galera") {
+	galera := mariadbInGalera(currentPlan, n, c)
+	if galera {
 		// rsync SST and the port checks of its script.
 		pkgs = append(pkgs, "rsync", "lsof")
 	}
@@ -37,15 +51,31 @@ func mariadbImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install,
 			"$i --user=mysql --datadir=/var/lib/mysql --skip-test-db >/dev/null 2>&1 || $i --user=mysql --datadir=/var/lib/mysql >/dev/null; fi",
 		disableUnits("mariadb.service", "mysql.service", "mysqld.service"),
 	}
+	if galera && atLeast(r.Version, "10.4") {
+		post = append(post, mariadbBakeState)
+	}
 	return images.Install{Repo: r.Repo, Packages: pkgs, Post: post}, nil
 }
 
-func mariadbConfig(n *plan.Node, c *plan.Component, members []string) string {
+// mariadbBakeState runs the data directory once as a new Galera cluster
+// and shuts it down cleanly, so every member starts with the same cluster
+// UUID and position and joiners use IST instead of an rsync SST. See
+// pxcBakeState.
+const mariadbBakeState = `g=$(ls /usr/lib64/galera-4/libgalera_smm.so /usr/lib/galera-4/libgalera_smm.so /usr/lib64/galera/libgalera_smm.so /usr/lib/galera/libgalera_smm.so /usr/lib/libgalera_smm.so 2>/dev/null | head -1 || true); ` +
+	`d=$(command -v mariadbd || command -v mysqld || ls /usr/sbin/mariadbd /usr/sbin/mysqld 2>/dev/null | head -1); A=$(command -v mariadb-admin || command -v mysqladmin); ` +
+	`if [ -n "$g" ] && [ ! -f /var/lib/mysql/grastate.dat ]; then cd /tmp && S=/tmp/dblaunch-bake.sock && ` +
+	`($d --no-defaults --user=mysql --datadir=/var/lib/mysql --socket=$S --skip-networking=0 --binlog-format=ROW --innodb-autoinc-lock-mode=2 --wsrep-on=ON --wsrep-provider=$g --wsrep-cluster-address=gcomm:// --wsrep-new-cluster --log-error=/tmp/dblaunch-bake.err --pid-file=/tmp/dblaunch-bake.pid &) && ` +
+	`for i in $(seq 1 600); do $A --no-defaults -S $S -uroot ping >/dev/null 2>&1 && break; sleep 0.1; done && ` +
+	`timeout 60 $A --no-defaults -S $S -uroot shutdown && ` +
+	`for i in $(seq 1 600); do [ -f /tmp/dblaunch-bake.pid ] || break; sleep 0.1; done && ` +
+	`grep -q '^seqno: *[0-9]' /var/lib/mysql/grastate.dat && rm -f /tmp/dblaunch-bake.err; fi`
+
+func mariadbConfig(n *plan.Node, c *plan.Component, members []string, galera bool) string {
 	var b strings.Builder
 	b.WriteString("[mysqld]\nbind-address=0.0.0.0\ninnodb_buffer_pool_size=512M\n")
 	fmt.Fprintf(&b, "server_id=%d\nreport_host=%s\n", n.Index+1, n.Name)
 	b.WriteString("log-bin=mysqld-bin\nlog_slave_updates=ON\nbinlog_format=ROW\n")
-	if !c.Has("galera") {
+	if !galera {
 		return b.String()
 	}
 	b.WriteString("default_storage_engine=InnoDB\ninnodb_autoinc_lock_mode=2\n")
@@ -60,7 +90,7 @@ func mariadbConfig(n *plan.Node, c *plan.Component, members []string) string {
 func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
-	galera := c.Has("galera")
+	galera := mariadbInGalera(x.Plan, n, c)
 	var root string
 	var members []string
 	deps := []string{BootStep(n.Name)}
@@ -73,7 +103,7 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, mariadbConfigureScript(n, c, members, root == n.Name || !galera, pass))
+			_, err := x.Exec(ctx, n.Name, mariadbConfigureScript(n, c, members, root == n.Name || !galera, pass, galera))
 			return err
 		},
 	})
@@ -106,7 +136,7 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	})
 }
 
-func mariadbConfigureScript(n *plan.Node, c *plan.Component, members []string, bootstrap bool, pass string) string {
+func mariadbConfigureScript(n *plan.Node, c *plan.Component, members []string, bootstrap bool, pass string, galera bool) string {
 	var b strings.Builder
 	b.WriteString(`if [ -d /etc/mysql/mariadb.conf.d ]; then f=/etc/mysql/mariadb.conf.d/zz-dblaunch.cnf
 elif [ -d /etc/mysql/conf.d ]; then f=/etc/mysql/conf.d/zz-dblaunch.cnf
@@ -114,9 +144,9 @@ else mkdir -p /etc/my.cnf.d; f=/etc/my.cnf.d/zz-dblaunch.cnf
 fi
 cat > "$f" <<'DBLAUNCH_CNF'
 `)
-	b.WriteString(mariadbConfig(n, c, members))
+	b.WriteString(mariadbConfig(n, c, members, galera))
 	b.WriteString("DBLAUNCH_CNF\n")
-	if c.Has("galera") {
+	if galera {
 		b.WriteString(`galera=$(ls /usr/lib64/galera-4/libgalera_smm.so /usr/lib/galera-4/libgalera_smm.so /usr/lib64/galera/libgalera_smm.so /usr/lib/galera/libgalera_smm.so /usr/lib/libgalera_smm.so 2>/dev/null | head -1 || true)
 [ -n "$galera" ] || { echo "no Galera library found"; exit 1; }
 sed -i "s#DBLAUNCH_GALERA#$galera#" "$f"
@@ -129,9 +159,9 @@ sed -i "s#DBLAUNCH_GALERA#$galera#" "$f"
 	b.WriteString(`svc=mariadb; systemctl cat mariadb.service >/dev/null 2>&1 || svc=mysql
 fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalctl -u "$svc" --no-pager 2>/dev/null | tail -15; exit 1; }
 `)
-	if c.Has("galera") && bootstrap {
+	if galera && bootstrap {
 		b.WriteString("galera_new_cluster || fail\nsystemctl enable \"$svc\" >/dev/null 2>&1 || true\n")
-	} else if c.Has("galera") {
+	} else if galera {
 		// Two joiners at once sometimes time out opening the group
 		// channel while the donor serves the other one: try again.
 		b.WriteString("for t in 1 2 3; do systemctl enable --now \"$svc\" >/dev/null 2>&1 && break; [ $t = 3 ] && fail; sleep 2; done\n")
@@ -189,7 +219,7 @@ func mariadbChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		_, err := x.Exec(ctx, n.Name, "mysql -N -e 'SELECT 1' >/dev/null")
 		return err
 	}}}
-	if c.Has("galera") {
+	if mariadbInGalera(x.Plan, n, c) {
 		root, members := galeraCluster(x.Plan, n.Name, isMariaDB)
 		return append(checks, Check{Name: fmt.Sprintf("synced member of a %d-node cluster", len(members)),
 			Run: func(ctx context.Context) error { return pxcVerify(ctx, x, n.Name, root, members) }})
