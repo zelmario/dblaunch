@@ -259,6 +259,9 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			return err
 		},
 	})
+	if c.Get("start-db") == "0" {
+		return
+	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: []string{configure}, Timeout: 2 * time.Minute,
 		Run: func(ctx context.Context) error { return pxcVerify(ctx, x, n.Name, root, members) },
@@ -324,6 +327,10 @@ for g in /etc/my.cnf /etc/my.cnf.d/*.cnf /etc/percona-xtradb-cluster.conf.d/*.cn
 done
 svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 `)
+	if c.Get("start-db") == "0" {
+		// Configured, not started: as anydbver's start-db=0.
+		return b.String()
+	}
 	// A rerun (playbook) leaves a synced member alone.
 	b.WriteString(`if [ "$(mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment'" 2>/dev/null | awk '{print $2}')" != Synced ]; then
 `)
@@ -423,6 +430,9 @@ func pxcVerify(ctx context.Context, x *Ctx, node, root string, members []string)
 }
 
 func pxcChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	if c.Get("start-db") == "0" {
+		return nil
+	}
 	root, members := pxcCluster(x.Plan, n.Name)
 	checks := []Check{
 		{Name: "root runs mysql without a password", Run: func(ctx context.Context) error {
