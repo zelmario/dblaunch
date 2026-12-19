@@ -128,6 +128,8 @@ Description=OpenLDAP (dblaunch)
 After=network.target
 [Service]
 Type=simple
+# Debian's slapd puts its ldapi socket in /run/slapd.
+RuntimeDirectory=slapd
 ExecStart=$SLAPD -d 0 -h "ldap:/// ldapi:///" -f /etc/dblaunch/slapd.conf
 Restart=on-failure
 [Install]
@@ -223,6 +225,7 @@ echo "getent passwd dba does not see the directory"; exit 1
 			return err
 		},
 	})
+	ldapSQLSteps(g, x, n, c, srv, sc, configure)
 	mongo := mongoComponent(n)
 	if mongo == nil || mongo.Get("start-db") == "0" {
 		return
@@ -264,12 +267,76 @@ if (!ext.getUser("perconaro")) ext.createUser({user: "perconaro", roles: [{role:
 	})
 }
 
+func isPSOrPXC(kw string) bool { return kw == "percona-server" || isPXC(kw) }
+
+// ldapSQLSteps lets dba log in to Percona Server, PXC and PostgreSQL with
+// its LDAP password. Percona Server and PXC use the auth_pam plugin through
+// sssd, as anydbver does; PostgreSQL uses its ldap method in pg_hba.conf.
+func ldapSQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, srv string, sc *plan.Component, configure string) {
+	if my := componentOf(n, isPSOrPXC); my != nil && my.Get("start-db") != "0" {
+		g.Add(engine.Step{
+			ID: StepID(n.Name, c.Keyword, "mysql"), Node: n.Name, Timeout: 2 * time.Minute,
+			Deps: []string{configure, StepID(n.Name, my.Keyword, "configure")},
+			Run: func(ctx context.Context) error {
+				_, err := x.Exec(ctx, n.Name, `printf 'auth required pam_sss.so\naccount required pam_sss.so\n' > /etc/pam.d/mysqld
+mysql <<'DBLAUNCH_SQL'
+SET sql_log_bin=0;
+SET @have = (SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'auth_pam');
+SET @sql = IF(@have = 0, "INSTALL PLUGIN auth_pam SONAME 'auth_pam.so'", 'DO 0');
+PREPARE s FROM @sql; EXECUTE s; DEALLOCATE PREPARE s;
+CREATE USER IF NOT EXISTS 'dba'@'%' IDENTIFIED WITH auth_pam;
+GRANT ALL PRIVILEGES ON *.* TO 'dba'@'%';
+DBLAUNCH_SQL
+`)
+				return err
+			},
+		})
+	}
+	pg := componentOf(n, isPostgres)
+	if pg == nil || pg.Get("start-db") == "0" || hasKeyword(n, "patroni") {
+		return
+	}
+	writable := pg.Get("master") == "" || pg.Get("logical-db") != ""
+	after := StepID(n.Name, pg.Keyword, "configure")
+	if !writable {
+		after = StepID(n.Name, pg.Keyword, "replicate")
+	}
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "postgresql"), Node: n.Name, Timeout: 2 * time.Minute,
+		Deps: []string{configure, after},
+		Run: func(ctx context.Context) error {
+			line := fmt.Sprintf(`host all dba 0.0.0.0/0 ldap ldapserver=%s ldapbasedn="ou=People,%s" ldapsearchattribute=uid`, srv, ldapBase)
+			script := pgEnv(pgMajor(pg)) + fmt.Sprintf(`grep -qF %[1]s "$CONF/pg_hba.conf" || sed -i '1i %[2]s' "$CONF/pg_hba.conf"
+`, shellQuote(line), strings.ReplaceAll(line, `"`, `\"`))
+			if writable {
+				script += psql(`SELECT 'CREATE ROLE dba LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dba')\gexec
+GRANT ALL ON DATABASE postgres TO dba;`)
+			}
+			script += psql("SELECT pg_reload_conf();")
+			_, err := x.Exec(ctx, n.Name, script)
+			return err
+		},
+	})
+}
+
 func ldapClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	srv, sc := ldapServerOf(x, c)
 	checks := []Check{{Name: "getent sees the LDAP users of " + srv, Run: func(ctx context.Context) error {
 		_, err := x.Exec(ctx, n.Name, "getent passwd dba | grep -q ':9999:' && getent passwd perconaro >/dev/null")
 		return err
 	}}}
+	if my := componentOf(n, isPSOrPXC); my != nil && sc != nil && my.Get("start-db") != "0" {
+		checks = append(checks, Check{Name: "dba logs in to MySQL with its LDAP password (auth_pam)", Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`mysql --no-defaults -h127.0.0.1 -udba -p%s --enable-cleartext-plugin -NBe 'SELECT CURRENT_USER()' 2>/dev/null | grep -qx 'dba@%%'`, shellQuote(sc.Get("password"))))
+			return err
+		}})
+	}
+	if pg := componentOf(n, isPostgres); pg != nil && sc != nil && pg.Get("start-db") != "0" && !hasKeyword(n, "patroni") {
+		checks = append(checks, Check{Name: "dba logs in to PostgreSQL with its LDAP password", Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, pgEnv(pgMajor(pg))+fmt.Sprintf(`PGPASSWORD=%s "$BIN/psql" -X -h 127.0.0.1 -U dba -d postgres -tAc 'SELECT current_user' | grep -qx dba`, shellQuote(sc.Get("password"))))
+			return err
+		}})
+	}
 	if mongo := mongoComponent(n); mongo != nil && sc != nil {
 		checks = append(checks, Check{Name: "perconaro logs in to MongoDB with its LDAP password", Run: func(ctx context.Context) error {
 			_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --authenticationMechanism PLAIN --authenticationDatabase '$external' -u perconaro -p %s --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q perconaro`,

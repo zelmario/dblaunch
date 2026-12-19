@@ -73,3 +73,8 @@ fast-ps-gr          | ps:8.4,docker-image,group-replication node1 ps:8.4,docker-
 ps-custom-user      | ps:8.4,user=bob,password=Pa55word node1 ps:8.4,master=node0,user=bob,password=Pa55word
 pg-custom-user      | pg:17,user=bob,password=Pa55word node1 pg:17,master=node0,user=bob,password=Pa55word
 mariadb-custom-user | mariadb:11.4,user=bob,password=Pa55word node1 mariadb:11.4,master=node0,user=bob,password=Pa55word
+# LDAP logins on every database family
+ldap-ps-replica     | ldap node1 ldap-master:node0 ps:8.4 node2 ldap-master:node0 ps:8.4,master=node1
+ldap-pxc            | ldap node1 ldap-master:node0 pxc:8.0 node2 ldap-master:node0 pxc:8.0,master=node1,galera
+ldap-pg-replica     | ldap node1 ldap-master:node0 pg:17 node2 ldap-master:node0 pg:17,master=node1
+ldap-jammy          | ldap os:jammy node1 os:jammy ldap-master:node0 ps:8.4 node2 os:jammy ldap-master:node0 pg:17
