@@ -81,3 +81,5 @@ ldap-jammy          | ldap os:jammy node1 os:jammy ldap-master:node0 ps:8.4 node
 # MinIO on an OS node, as backup target
 minio-os-pgbackrest | minio node1 pg:17 pgbackrest:s3=node0/backup
 minio-os-pbm-bookworm | os:bookworm minio node1 os:bookworm psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup
+# MySQL Community on apt, with shell and router from the server component
+mysql84-router-jammy | os:jammy mysql:8.4,group-replication node1 os:jammy mysql:8.4,group-replication,master=node0 node2 os:jammy mysql:8.4,mysql-router,master=node0
