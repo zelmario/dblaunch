@@ -128,7 +128,7 @@ pg pgbackrest --stanza=db check >/tmp/dblaunch-check.log 2>&1 || { cat /tmp/dbla
 // pgbackrestBackup takes a full backup and proves the repository lists
 // it with status ok.
 func pgbackrestBackup(ctx context.Context, x *Ctx, node string) error {
-	if _, err := x.Exec(ctx, node, `cd /tmp && runuser -u postgres -- pgbackrest --stanza=db --type=full backup >/tmp/dblaunch-backup.log 2>&1 || { tail -20 /tmp/dblaunch-backup.log; exit 1; }`); err != nil {
+	if _, err := x.Exec(ctx, node, `cd /tmp && runuser -u postgres -- pgbackrest --stanza=db --type=full --process-max=4 backup >/tmp/dblaunch-backup.log 2>&1 || { tail -20 /tmp/dblaunch-backup.log; exit 1; }`); err != nil {
 		return err
 	}
 	out, err := x.Exec(ctx, node, "cd /tmp && runuser -u postgres -- pgbackrest --stanza=db info --output=json")

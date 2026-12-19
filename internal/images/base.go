@@ -124,7 +124,13 @@ func BaseDockerfile(o OS) string {
 			"    echo keepcache=1 >> /etc/%[1]s.conf 2>/dev/null || echo keepcache=1 >> /etc/yum.conf; \\\n"+
 			"    %[1]s -y install %[2]s && %[1]s -y reinstall ca-certificates 2>/dev/null; \\\n"+
 			"    sed -i '/^keepcache=1$/d' /etc/%[1]s.conf /etc/yum.conf 2>/dev/null; true\n", pm, pk)
-		b.WriteString("RUN systemctl enable sshd\n")
+		// EL ships /etc/shadow with mode 0000, so pam_unix's helper
+		// unix_chkpwd needs CAP_DAC_OVERRIDE to read it. On Ubuntu 24.04+
+		// hosts the AppArmor profile unix-chkpwd attaches to that path in
+		// containers too and denies the capability, and sshd then refuses
+		// every key login of a service account ("Access denied ... by PAM
+		// account configuration"). Mode 0400 lets root read it without one.
+		b.WriteString("RUN systemctl enable sshd && chmod 0400 /etc/shadow /etc/gshadow\n")
 	case FamilyDebian:
 		fmt.Fprintf(&b, "RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \\\n"+
 			"    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \\\n"+

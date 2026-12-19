@@ -171,6 +171,10 @@ func barmanChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	return []Check{{Name: "barman check passes and a backup of " + src + " completes", Run: func(ctx context.Context) error {
 		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`b() { runuser -u barman -- barman "$@"; }
 b cron >/dev/null 2>&1 || true
+# The system cron runs barman cron once a minute. Run it every second
+# while the check waits for WAL, so archiving does not wait for the tick.
+( while :; do b cron; sleep 1; done ) >/dev/null 2>&1 & cronloop=$!
+trap 'kill $cronloop 2>/dev/null' EXIT
 b switch-wal --force --archive --archive-timeout 60 %[1]s >/tmp/dblaunch-barman.log 2>&1 || { cat /tmp/dblaunch-barman.log; exit 1; }
 b check %[1]s >/tmp/dblaunch-barman.log 2>&1 || { grep -i failed /tmp/dblaunch-barman.log; exit 1; }
 b backup --wait %[1]s >/tmp/dblaunch-barman.log 2>&1 || { tail -15 /tmp/dblaunch-barman.log; exit 1; }
