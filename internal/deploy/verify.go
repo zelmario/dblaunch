@@ -38,9 +38,13 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 		out = append(out, r)
 		mu.Unlock()
 	}
-	run := func(n, comp, name string, f func(context.Context) error) bool {
+	run := func(n, comp, name string, f func(context.Context) error, timeout ...time.Duration) bool {
 		t0 := time.Now()
-		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		limit := 2 * time.Minute
+		if len(timeout) > 0 && timeout[0] > 0 {
+			limit = timeout[0] // a backup in a fresh cluster pulls its image first
+		}
+		cctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		err := f(cctx)
 		r := CheckResult{Node: n, Component: comp, Check: name, OK: err == nil, Duration: time.Since(t0)}
@@ -57,7 +61,7 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 			defer wg.Done()
 			if n.Provider == plan.ProviderK8s {
 				for _, ck := range k8sChecks(s, n) {
-					run(n.Name, ck.comp, ck.name, ck.run)
+					run(n.Name, ck.comp, ck.name, ck.run, ck.timeout)
 				}
 				return
 			}

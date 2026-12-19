@@ -180,6 +180,7 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 type k8sCheck struct {
 	comp, name string
 	run        func(context.Context) error
+	timeout    time.Duration // 0: the default of verify
 }
 
 // k8sChecks are the verify checks of a Kubernetes node.
@@ -193,37 +194,37 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 			out = append(out, k8sCheck{c.Keyword, "every Kubernetes node is Ready", func(ctx context.Context) error {
 				_, err := k8s.Kubectl(ctx, kc, "wait", "--for=condition=Ready", "node", "--all", "--timeout=30s")
 				return err
-			}})
+			}, 0})
 			if rc := c.Get("registry-cache"); rc != "" {
 				if !strings.HasPrefix(rc, "http://") && !strings.HasPrefix(rc, "https://") {
 					rc = "http://" + rc
 				}
 				out = append(out, k8sCheck{c.Keyword, "k3s pulled docker.io images through " + rc, func(ctx context.Context) error {
 					return k8s.RegistryCacheCheck(ctx, s, rc)
-				}})
+				}, 0})
 			}
 		case "cert-manager":
 			out = append(out, k8sCheck{c.Keyword, "cert-manager deployments are available", func(ctx context.Context) error {
 				_, err := k8s.Kubectl(ctx, kc, "-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=30s")
 				return err
-			}})
+			}, 0})
 		case "k8s-pmm":
 			out = append(out, k8sCheck{c.Keyword, "admin logs in to PMM Server", func(ctx context.Context) error {
 				return k8s.PMMReady(ctx, kc)
-			}})
+			}, 0})
 		case "k8s-minio":
 			out = append(out, k8sCheck{c.Keyword, "MinIO serves bucket operator-testing", func(ctx context.Context) error {
 				return k8s.MinIOReady(ctx, kc)
-			}})
+			}, 0})
 		case "everest":
 			out = append(out, k8sCheck{c.Keyword, "admin logs in to Everest and reads its version", func(ctx context.Context) error {
 				_, err := k8s.EverestCheck(ctx, kc)
 				return err
-			}})
+			}, 0})
 		case "k8s-pmm-ha":
 			out = append(out, k8sCheck{c.Keyword, "every PMM HA replica is ready and admin logs in through HAProxy", func(ctx context.Context) error {
 				return k8s.PMMHAReady(ctx, kc, c)
-			}})
+			}, 0})
 		default:
 			if _, ok := k8s.Operators[c.Keyword]; !ok {
 				continue
@@ -234,14 +235,14 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 					return err
 				}
 				return k8s.Query(ctx, kc, c)
-			}})
+			}, 0})
 			t, err := k8sTarget(n, c)
 			switch {
 			case err != nil:
 			case c.Has("standby"):
 				if p := standbySource(n, c); p != nil {
 					out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("standby %s in %s replays a row written on %s in %s", name, ns, k8s.ClusterNameOf(p), k8s.Namespace(p)),
-						func(ctx context.Context) error { return k8s.StandbyCheck(ctx, kc, p, c) }})
+						func(ctx context.Context) error { return k8s.StandbyCheck(ctx, kc, p, c) }, 5 * time.Minute})
 				}
 			case t != nil && c.Keyword != "cloudnative-pg-operator" && c.Keyword != "percona-server-mysql-operator":
 				where := "MinIO bucket " + t.Bucket
@@ -249,7 +250,7 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 					where = t.Endpoint() + "/" + t.Bucket
 				}
 				out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("a backup of %s in %s reaches %s", name, ns, where),
-					func(ctx context.Context) error { return k8s.BackupCheck(ctx, kc, c, t) }})
+					func(ctx context.Context) error { return k8s.BackupCheck(ctx, kc, c, t) }, 10 * time.Minute})
 			}
 		}
 	}

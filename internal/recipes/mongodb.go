@@ -190,7 +190,8 @@ echo "mongod is not listening on 27017"; tail -20 "$logpath"; exit 1
 }
 
 // mongoInitiateScript initiates the replica set (when there is one) and
-// creates the dba user through the localhost exception.
+// creates the dba user through the localhost exception. On a rerun
+// (playbook) the set refuses unauthenticated commands: it exists.
 func mongoInitiateScript(node, rs string, configsvr bool, user, pass string) string {
 	var js strings.Builder
 	if rs != "" {
@@ -198,7 +199,7 @@ func mongoInitiateScript(node, rs string, configsvr bool, user, pass string) str
 		if configsvr {
 			cfg = ", configsvr: true"
 		}
-		fmt.Fprintf(&js, `try { rs.initiate({_id: %q%s, members: [{_id: 0, host: %q}]}); } catch (e) { if (!/already initialized/.test(e.message)) throw e; }
+		fmt.Fprintf(&js, `try { rs.initiate({_id: %q%s, members: [{_id: 0, host: %q}]}); } catch (e) { if (!/already initialized|requires authentication|not authorized/.test(e.message)) throw e; }
 for (let i = 0; i < 600 && !db.hello().isWritablePrimary; i++) sleep(100);
 if (!db.hello().isWritablePrimary) throw new Error("no primary after 60s");
 `, rs, cfg, node+":27017")
