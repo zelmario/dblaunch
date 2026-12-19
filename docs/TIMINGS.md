@@ -78,3 +78,41 @@ Galera joiners start one after another from the bootstrap node (SST), so a three
 | `mongodb:8.0,replica-set=rs0` three members | | 6.3 s |
 
 MySQL images run their entrypoint's initialization (about 30 s) on every start. dbLaunch runs it once per image and settings, on a data directory outside the image's volume, and commits the stopped container as `dblaunch/fast-<keyword>`. That took the warm two-node Percona Server deploy from 43 s to 12 s.
+
+## Corpus run, warm images (2026-12-19)
+
+`tools/corpus/run.sh` deploys each entry of `tools/corpus/corpus.txt`, runs `verify`, then destroys it. This run used the binary at commit `9c82583` on the test box, with every image already built. Verify time includes the proofs that take real work: backups to MinIO, NFS or barman, sysbench runs, PBM backups.
+
+| Name | Deploy | Verify | Result |
+|---|---|---|---|
+| ps-async | 14.3 s | 1.9 s | 10 checks passed |
+| ps-fast | 12.6 s | 1.9 s | 4 checks passed |
+| mysql-fast | 11.7 s | 2.1 s | 4 checks passed |
+| pxc80 | 73.0 s | 1.0 s | 9 checks passed |
+| pxc57-el7 | 136.3 s | 1.8 s | 10 checks passed |
+| pxc-haproxy | 76.8 s | 2.0 s | 15 checks passed |
+| mariadb-async | 12.6 s | 1.1 s | 5 checks passed |
+| mariadb-galera | failed | | a joiner timed out opening the group channel, fixed in the next commit |
+| gr-router | 47.7 s | 5.8 s | 13 checks passed |
+| ps-tools | 25.7 s | 12.6 s | 18 checks passed |
+| pg-streaming | 13.5 s | 1.9 s | 11 checks passed |
+| pg-repmgr | 21.7 s | 1.1 s | 9 checks passed |
+| patroni-proxies | 43.3 s | 27.1 s | 17 checks passed |
+| pgbackrest-minio | 5.5 s | 26.1 s | 4 checks passed |
+| pgbackrest-nfs | 4.2 s | 4.1 s | 6 checks passed |
+| haproxy-pg | 7.2 s | 0.8 s | 7 checks passed |
+| barman-rsync | 6.9 s | 11.9 s | 4 checks passed |
+| barman-streaming | 5.0 s | 34.1 s | 4 checks passed |
+| psmdb-rs-pbm | 13.1 s | 9.3 s | 12 checks passed |
+| psmdb-sharded-pbm | 31.6 s | 23.4 s | 39 checks passed |
+| mongo-fast | 9.7 s | 1.3 s | 6 checks passed |
+| ldap-psmdb | 6.1 s | 1.6 s | 6 checks passed |
+| kerberos-psmdb | 25.3 s | 1.9 s | 10 checks passed |
+| pmm3 | 21.9 s | 1.8 s | 11 checks passed |
+| valkey-sentinel | 4.6 s | 0.5 s | 6 checks passed |
+| clickhouse-shards | 12.2 s | 3.7 s | 10 checks passed |
+
+Two speedups landed after this run:
+
+1. **Patroni replicas start in 4 s instead of 25 s.** A replica waited up to `loop_wait` (10 s) for the leader to create its slot, and both `pg_basebackup` and recovery fsynced the whole data directory. dbLaunch now creates the member's slot on the leader first, which Patroni adopts. A three-node ppg 17 cluster went from 34.9 s to 12.5 s.
+2. **PXC 5.7 joiners use IST.** Every member starts from the data directory in the image, so a shared Galera state at seqno 0 lets joiners skip the full SST. A 3-node PXC 5.7 deploy with an async replica went from 52.3 s to 43.0 s. PXC 8.0 also keeps the wsrep position in InnoDB, so it still uses SST, one joiner at a time.
