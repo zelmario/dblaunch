@@ -69,7 +69,7 @@ func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, erro
 		initdb + `if [ ! -f "$DATA/PG_VERSION" ]; then su - postgres -c "$BIN/initdb -D $DATA" >/dev/null; fi; ` +
 			`systemctl disable "$SVC" postgresql 2>/dev/null || true`,
 	}
-	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: r.Packages, Post: post}, nil
+	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: withKerberosClient(c, o, r.Packages), Post: post}, nil
 }
 
 func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -353,6 +353,9 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			return err
 		},
 	}}
+	if c.Get("kerberos-server") != "" {
+		checks = append(checks, kerberosPGCheck(x, n, c))
+	}
 	src := c.Get("master")
 	if src == "" || hasKeyword(n, "patroni") {
 		return checks

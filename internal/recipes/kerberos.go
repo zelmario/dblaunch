@@ -60,12 +60,83 @@ touch /root/kerberos-samba.configured
 	})
 	// Service principals for the nodes that use this KDC.
 	for _, m := range x.Plan.Nodes {
-		mongo := mongoComponent(m)
-		if mongo == nil || mongo.Get("kerberos-server") != n.Name {
-			continue
+		if mongo := mongoComponent(m); mongo != nil && mongo.Get("kerberos-server") == n.Name {
+			kerberosMongoSteps(g, x, m, mongo, n.Name)
 		}
-		kerberosMongoSteps(g, x, m, mongo, n.Name)
+		if pg := componentOf(m, isPostgres); pg != nil && pg.Get("kerberos-server") == n.Name {
+			kerberosPGSteps(g, x, m, pg, n.Name)
+		}
 	}
+}
+
+// krbUsers are the domain users the databases accept through GSSAPI.
+const krbUsers = "dbauser01,dbauser02,dbauser03,devuser01,devuser02,devuser03"
+
+// kerberosKeytab creates service user svc with the SPN and returns the
+// keytab, base64 encoded.
+func kerberosKeytab(ctx context.Context, x *Ctx, kdc, svc, spn string) (string, error) {
+	kt, err := x.Exec(ctx, kdc, fmt.Sprintf(`samba-tool user show %[1]s >/dev/null 2>&1 || samba-tool user create %[1]s 'SvcPassword2026' >/dev/null
+samba-tool spn list %[1]s 2>/dev/null | grep -q '%[2]s' || samba-tool spn add %[2]s %[1]s >/dev/null
+rm -f /tmp/%[1]s.keytab
+samba-tool domain exportkeytab /tmp/%[1]s.keytab --principal=%[2]s >/dev/null
+echo; base64 -w0 /tmp/%[1]s.keytab`, svc, spn))
+	if err != nil {
+		return "", err
+	}
+	// The keytab is the last line: samba-tool may print warnings.
+	kt = strings.TrimSpace(kt)
+	return kt[strings.LastIndex(kt, "\n")+1:], nil
+}
+
+// kerberosPGSteps sets up GSSAPI on a PostgreSQL node. It runs after the
+// base backup on replicas, so the setup is not wiped as in anydbver.
+func kerberosPGSteps(g *engine.Graph, x *Ctx, n *plan.Node, pg *plan.Component, kdc string) {
+	primary := pg.Get("master") == ""
+	after := StepID(n.Name, pg.Keyword, "configure")
+	if !primary {
+		after = StepID(n.Name, pg.Keyword, "replicate")
+	}
+	maj := pgMajor(pg)
+	g.Add(engine.Step{
+		ID: StepID(n.Name, pg.Keyword, "kerberos"), Node: n.Name, Timeout: 3 * time.Minute,
+		Deps: []string{after, StepID(kdc, "kerberos", "configure")},
+		Run: func(ctx context.Context) error {
+			kt, err := kerberosKeytab(ctx, x, kdc, "postgressvc_"+n.Name, "postgres/"+n.Name)
+			if err != nil {
+				return err
+			}
+			script := pgEnv(maj) + fmt.Sprintf(`cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'
+%[1]sDBLAUNCH_KRB5
+echo %[2]s | base64 -d > /etc/postgres.keytab
+chown postgres: /etc/postgres.keytab; chmod 600 /etc/postgres.keytab
+grep -q 'dblaunch kerberos' "$CONF/pg_hba.conf" || sed -i '1i host all %[3]s 0.0.0.0/0 gss include_realm=0 krb_realm=%[4]s # dblaunch kerberos' "$CONF/pg_hba.conf"
+grep -q '^krb_server_keyfile' "$CONF/postgresql.conf" || echo "krb_server_keyfile = '/etc/postgres.keytab'" >> "$CONF/postgresql.conf"
+systemctl restart "$SVC"
+for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
+`, krb5Conf(kdc, n.Name), shellQuote(kt), krbUsers, krbRealm)
+			if primary {
+				script += psql(`DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dbauser01') THEN CREATE ROLE dbauser01 LOGIN SUPERUSER; END IF;
+END $$;`)
+			}
+			_, err = x.Exec(ctx, n.Name, script)
+			return err
+		},
+	})
+}
+
+// kerberosPGCheck proves dbauser01 logs in to PostgreSQL with GSSAPI.
+func kerberosPGCheck(x *Ctx, n *plan.Node, pg *plan.Component) Check {
+	return Check{Name: "dbauser01@" + krbRealm + " logs in to PostgreSQL with Kerberos", Run: func(ctx context.Context) error {
+		_, err := x.Exec(ctx, n.Name, pgEnv(pgMajor(pg))+fmt.Sprintf(`export KRB5CCNAME=/tmp/dblaunch-krb5cc
+echo DbaPassword1 | kinit dbauser01@%[1]s >/dev/null
+for i in $(seq 1 100); do
+  u=$(cd /tmp && $BIN/psql -X -w -At "host=%[2]s user=dbauser01 dbname=postgres" -c 'SELECT current_user' 2>/tmp/dblaunch-krb.err) && break; sleep 0.1
+done
+kdestroy
+[ "$u" = dbauser01 ] || { cat /tmp/dblaunch-krb.err; exit 1; }`, krbRealm, n.Name))
+		return err
+	}}
 }
 
 func kerberosChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
@@ -73,6 +144,19 @@ func kerberosChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		_, err := x.Exec(ctx, n.Name, "echo DbaPassword1 | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
 		return err
 	}}}
+}
+
+// withKerberosClient adds kinit and the GSSAPI libraries to a database
+// node's packages when it has kerberos-server=.
+func withKerberosClient(c *plan.Component, o images.OS, pkgs []string) []string {
+	if c.Get("kerberos-server") == "" {
+		return pkgs
+	}
+	krb := "krb5-workstation"
+	if o.Family == images.FamilyDebian {
+		krb = "krb5-user"
+	}
+	return append(append([]string(nil), pkgs...), krb)
 }
 
 // krb5Conf is the client configuration for a KDC node.
@@ -98,19 +182,10 @@ func kerberosMongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, mongo *plan.Compo
 		ID: StepID(n.Name, mongo.Keyword, "kerberos"), Node: n.Name, Timeout: 3 * time.Minute,
 		Deps: []string{StepID(n.Name, mongo.Keyword, "configure"), StepID(kdc, "kerberos", "configure")},
 		Run: func(ctx context.Context) error {
-			svc := "mongodbsvc_" + n.Name
-			// The keytab is made on the KDC and copied through dblaunch.
-			kt, err := x.Exec(ctx, kdc, fmt.Sprintf(`samba-tool user show %[1]s >/dev/null 2>&1 || samba-tool user create %[1]s 'SvcPassword2026' >/dev/null
-samba-tool spn list %[1]s 2>/dev/null | grep -q 'mongodb/%[2]s' || samba-tool spn add mongodb/%[2]s %[1]s >/dev/null
-rm -f /tmp/%[2]s.keytab
-samba-tool domain exportkeytab /tmp/%[2]s.keytab --principal=mongodb/%[2]s >/dev/null
-echo; base64 -w0 /tmp/%[2]s.keytab`, svc, n.Name))
+			kt, err := kerberosKeytab(ctx, x, kdc, "mongodbsvc_"+n.Name, "mongodb/"+n.Name)
 			if err != nil {
 				return err
 			}
-			// The keytab is the last line: samba-tool may print warnings.
-			kt = strings.TrimSpace(kt)
-			kt = kt[strings.LastIndex(kt, "\n")+1:]
 			script := fmt.Sprintf(`cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'
 %[1]sDBLAUNCH_KRB5
 echo %[2]s | base64 -d > /etc/mongodb.keytab

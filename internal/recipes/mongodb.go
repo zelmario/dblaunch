@@ -37,16 +37,7 @@ func mongoImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 		// mongod starts once its node configuration is written.
 		"systemctl disable mongod.service 2>/dev/null || true",
 	}
-	pkgs := r.Packages
-	if c.Get("kerberos-server") != "" {
-		// kinit, and the GSSAPI libraries mongod and mongosh load.
-		if o.Family == images.FamilyDebian {
-			pkgs = append(append([]string(nil), pkgs...), "krb5-user")
-		} else {
-			pkgs = append(append([]string(nil), pkgs...), "krb5-workstation")
-		}
-	}
-	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: pkgs, Post: post}, nil
+	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: withKerberosClient(c, o, r.Packages), Post: post}, nil
 }
 
 // keyfiles holds one random keyfile per namespace. Every replica set of
