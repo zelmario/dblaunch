@@ -218,6 +218,21 @@ func orchestratorSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
 sample=$d/orchestrator-sample-sqlite.conf.json
 [ -f "$sample" ] || { echo "no $sample in the package"; exit 1; }
 jq --arg u %s --arg p %s '.MySQLTopologyUser=$u | .MySQLTopologyPassword=$p | .HostnameResolveMethod="none" | .MySQLHostnameResolveMethod="@@report_host" | .InstancePollSeconds=1' "$sample" > $d/orchestrator.conf.json
+if ! systemctl cat orchestrator >/dev/null 2>&1; then
+# The Debian and Ubuntu packages ship no unit.
+cat > /etc/systemd/system/orchestrator.service <<'DBLAUNCH_UNIT'
+[Unit]
+Description=Orchestrator (dblaunch)
+After=network-online.target
+[Service]
+WorkingDirectory=/usr/local/orchestrator
+ExecStart=/usr/local/orchestrator/orchestrator --config=/usr/local/orchestrator/orchestrator.conf.json http
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+DBLAUNCH_UNIT
+systemctl daemon-reload
+fi
 systemctl enable --now orchestrator >/dev/null 2>&1 || { journalctl -u orchestrator --no-pager | tail -15; exit 1; }
 for i in $(seq 1 300); do curl -sf http://127.0.0.1:3000/api/clusters >/dev/null && break; sleep 0.1; done
 `, shellQuote(c.Get("user")), shellQuote(c.Get("password")))
