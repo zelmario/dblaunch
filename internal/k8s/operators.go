@@ -138,7 +138,7 @@ func InstallCertManager(ctx context.Context, kc string, c *plan.Component) error
 	if _, err := KubectlIn(ctx, kc, manifest, "apply", "--server-side", "--force-conflicts", "-f", "-"); err != nil {
 		return err
 	}
-	if _, err := Kubectl(ctx, kc, "-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=300s"); err != nil {
+	if _, err := Kubectl(ctx, kc, "-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=600s"); err != nil {
 		return err
 	}
 	// The webhook answers once a server-side dry run of an Issuer passes.
@@ -295,8 +295,27 @@ func editCR(ctx context.Context, op Operator, ver string, c *plan.Component, cr 
 			path(spec, "unsafeFlags")["replsetSize"] = true
 			spec["allowUnsafeConfigurations"] = true
 		}
-		if c.Get("shards") == "0" {
+		if sh := c.Get("shards"); sh == "0" {
 			path(spec, "sharding")["enabled"] = false
+		} else if sh != "" {
+			// One replica set per shard, copied from the CR's first one.
+			k, err := strconv.Atoi(sh)
+			if err != nil || k < 1 || k > 16 {
+				return fmt.Errorf("shards=%s: give a number of shards from 0 to 16", sh)
+			}
+			rs, _ := spec["replsets"].([]any)
+			if len(rs) == 0 {
+				return fmt.Errorf("shards=%s: the operator's CR has no replica set to copy", sh)
+			}
+			first, _ := rs[0].(map[string]any)
+			var out []any
+			for i := 0; i < k; i++ {
+				m := deepCopyMap(first)
+				m["name"] = fmt.Sprintf("rs%d", i)
+				out = append(out, m)
+			}
+			spec["replsets"] = out
+			path(spec, "sharding")["enabled"] = true
 		}
 		if dbv != "" {
 			key := "IMAGE_MONGOD" + strings.ReplaceAll(majorMinor(dbv), ".", "")
@@ -366,7 +385,7 @@ func installCNPG(ctx context.Context, kc string, c *plan.Component, ns, ver stri
 	if _, err := KubectlIn(ctx, kc, manifest, "apply", "--server-side", "--force-conflicts", "-f", "-"); err != nil {
 		return err
 	}
-	if _, err := Kubectl(ctx, kc, "-n", "cnpg-system", "wait", "--for=condition=Available", "deployment/cnpg-controller-manager", "--timeout=300s"); err != nil {
+	if _, err := Kubectl(ctx, kc, "-n", "cnpg-system", "wait", "--for=condition=Available", "deployment/cnpg-controller-manager", "--timeout=600s"); err != nil {
 		return err
 	}
 	replicas := 3
@@ -496,8 +515,13 @@ func Query(ctx context.Context, kc string, c *plan.Component) error {
 			return err
 		}
 		pod, container = name+"-rs0-0", "mongod"
-		cmd = []string{"bash", "-c", `c=mongosh; command -v mongosh >/dev/null || c=mongo; $c --quiet -u "$U" -p "$P" --authenticationDatabase admin --eval 'db.runCommand({ping: 1}).ok'`}
-		cmd = []string{"env", "U=" + user, "P=" + pass, "bash", "-c", cmd[2]}
+		eval := `db.runCommand({ping: 1}).ok`
+		if k, _ := strconv.Atoi(c.Get("shards")); k > 0 {
+			// Through mongos, which must list every shard.
+			pod, container = name+"-mongos-0", "mongos"
+			eval = fmt.Sprintf(`db.adminCommand({listShards: 1}).shards.length == %d ? 1 : "shards: " + db.adminCommand({listShards: 1}).shards.length`, k)
+		}
+		cmd = []string{"env", "U=" + user, "P=" + pass, "E=" + eval, "bash", "-c", `c=mongosh; command -v mongosh >/dev/null || c=mongo; $c --quiet -u "$U" -p "$P" --authenticationDatabase admin --eval "$E"`}
 	case "percona-xtradb-cluster-operator":
 		pass, err := secret(ctx, kc, ns, secretsName(ctx, kc, c, "{.spec.secretsName}"), "root")
 		if err != nil {
@@ -761,4 +785,27 @@ func PMMReady(ctx context.Context, kc string) error {
 			"P='"+strings.ReplaceAll(PMMPassword, "'", "")+"'; "+`curl -skf -u "admin:$P" https://127.0.0.1:8443/v1/server/readyz >/dev/null 2>&1 || curl -skf -u "admin:$P" https://127.0.0.1/v1/readyz >/dev/null 2>&1 || curl -skf -u "admin:$P" https://127.0.0.1:8443/v1/readyz >/dev/null`)
 		return err == nil, "", err
 	})
+}
+
+// deepCopyMap copies a YAML map with its nested maps and lists.
+func deepCopyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = deepCopyValue(v)
+	}
+	return out
+}
+
+func deepCopyValue(v any) any {
+	switch t := v.(type) {
+	case map[string]any:
+		return deepCopyMap(t)
+	case []any:
+		l := make([]any, len(t))
+		for i, e := range t {
+			l[i] = deepCopyValue(e)
+		}
+		return l
+	}
+	return v
 }
