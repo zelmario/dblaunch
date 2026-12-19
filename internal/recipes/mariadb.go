@@ -159,15 +159,24 @@ sed -i "s#DBLAUNCH_GALERA#$galera#" "$f"
 	b.WriteString(`svc=mariadb; systemctl cat mariadb.service >/dev/null 2>&1 || svc=mysql
 fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalctl -u "$svc" --no-pager 2>/dev/null | tail -15; exit 1; }
 `)
-	if galera && bootstrap {
-		b.WriteString("galera_new_cluster || fail\nsystemctl enable \"$svc\" >/dev/null 2>&1 || true\n")
-	} else if galera {
+	var start string
+	switch {
+	case galera && bootstrap:
+		start = "galera_new_cluster || fail\nsystemctl enable \"$svc\" >/dev/null 2>&1 || true\n"
+	case galera:
 		// Two joiners at once sometimes time out opening the group
 		// channel while the donor serves the other one: try again.
-		b.WriteString("for t in 1 2 3; do systemctl enable --now \"$svc\" >/dev/null 2>&1 && break; [ $t = 3 ] && fail; sleep 2; done\n")
-	} else {
-		b.WriteString("systemctl enable --now \"$svc\" >/dev/null 2>&1 || fail\n")
+		start = "for t in 1 2 3; do systemctl enable --now \"$svc\" >/dev/null 2>&1 && break; [ $t = 3 ] && fail; sleep 2; done\n"
+	default:
+		start = "systemctl enable --now \"$svc\" >/dev/null 2>&1 || fail\n"
 	}
+	if galera {
+		// A rerun (playbook) leaves a synced member alone: bootstrapping
+		// it again would split it from the cluster.
+		start = `if ! { systemctl is-active --quiet "$svc" && [ "$(mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_local_state_comment'" 2>/dev/null | awk '{print $2}')" = Synced ]; }; then
+` + start + "fi\n"
+	}
+	b.WriteString(start)
 	b.WriteString(`for i in $(seq 1 600); do mysqladmin ping >/dev/null 2>&1 && break; sleep 0.1; done
 `)
 	if bootstrap {

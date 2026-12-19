@@ -305,6 +305,9 @@ func etcdEndpoints(members []string) string {
 func patroniStartScript(n *plan.Node, pg, c *plan.Component, members []string, archive string) string {
 	var b strings.Builder
 	b.WriteString(pgEnv(pgMajor(pg)))
+	// A rerun (playbook) must not wipe a member that runs: the script
+	// below starts from an empty data directory.
+	b.WriteString("if systemctl is-active --quiet patroni && curl -sf -o /dev/null http://127.0.0.1:8008/health; then exit 0; fi\n")
 	fmt.Fprintf(&b, `export ETCDCTL_API=3
 ok=0
 for i in $(seq 1 600); do etcdctl --endpoints=http://127.0.0.1:2379 endpoint health >/dev/null 2>&1 && { ok=1; break; }; sleep 0.1; done

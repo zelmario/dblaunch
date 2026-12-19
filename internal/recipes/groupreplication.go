@@ -141,6 +141,10 @@ func grSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: join, Node: n.Name, Deps: deps, Timeout: 5 * time.Minute,
 		Run: func(ctx context.Context) error {
+			// A rerun (playbook) leaves an ONLINE member alone.
+			if out, err := x.Exec(ctx, n.Name, `mysql -NBe "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID = @@server_uuid" 2>/dev/null || true`); err == nil && strings.TrimSpace(out) == "ONLINE" {
+				return nil
+			}
 			var sql strings.Builder
 			sql.WriteString("SET SQL_LOG_BIN=0;\n" + grRecoverySQL(v, user, pass) + "\nSET SQL_LOG_BIN=1;\n")
 			if n.Name == root {
