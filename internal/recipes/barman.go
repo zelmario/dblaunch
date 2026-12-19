@@ -177,8 +177,15 @@ b cron >/dev/null 2>&1 || true
 trap 'kill $cronloop 2>/dev/null' EXIT
 b switch-wal --force --archive --archive-timeout 60 %[1]s >/tmp/dblaunch-barman.log 2>&1 || { cat /tmp/dblaunch-barman.log; exit 1; }
 b check %[1]s >/tmp/dblaunch-barman.log 2>&1 || { grep -i failed /tmp/dblaunch-barman.log; exit 1; }
-b backup --wait %[1]s >/tmp/dblaunch-barman.log 2>&1 || { tail -15 /tmp/dblaunch-barman.log; exit 1; }
-b list-backups %[1]s | grep -qv FAILED`, src))
+b backup %[1]s >/tmp/dblaunch-barman.log 2>&1 || { tail -15 /tmp/dblaunch-barman.log; exit 1; }
+# The backup ends in a WAL segment that only completes when WAL switches:
+# with streaming, nothing else switches it.
+for i in $(seq 1 60); do
+  b show-backup %[1]s latest 2>/dev/null | grep -Eq 'Status *: *DONE' && break
+  b switch-wal --force --archive --archive-timeout 20 %[1]s >/dev/null 2>&1 || true
+  sleep 1
+done
+b show-backup %[1]s latest | grep -E 'Status *:' | grep -q DONE || { b list-backups %[1]s; exit 1; }`, src))
 		return err
 	}}}
 }
