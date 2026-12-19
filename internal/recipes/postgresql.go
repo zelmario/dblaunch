@@ -86,6 +86,14 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	logical := c.Get("wal") == "logical"
 	configure := StepID(n.Name, c.Keyword, "configure")
 	startNow := src == "" || logical
+	switch {
+	case hasKeyword(n, "patroni"):
+		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, "patroni", "start")})
+	case startNow:
+		sqlLoadSteps(g, x, n, c, []string{configure})
+	default:
+		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, c.Keyword, "replicate")})
+	}
 	if hasKeyword(n, "patroni") {
 		// Patroni creates, starts and replicates the server: only the
 		// client setup is done here.

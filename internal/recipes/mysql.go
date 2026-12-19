@@ -93,6 +93,7 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	}
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
+	sqlLoadSteps(g, x, n, c, []string{configure})
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {

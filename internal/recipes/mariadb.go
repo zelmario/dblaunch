@@ -90,6 +90,7 @@ func mariadbConfig(n *plan.Node, c *plan.Component, members []string, galera boo
 func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
+	sqlLoadSteps(g, x, n, c, []string{configure})
 	galera := mariadbInGalera(x.Plan, n, c)
 	var root string
 	var members []string

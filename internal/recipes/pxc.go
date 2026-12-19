@@ -235,6 +235,7 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	pass := c.Get("password")
 	root, members := pxcCluster(x.Plan, n.Name)
 	configure := StepID(n.Name, c.Keyword, "configure")
+	sqlLoadSteps(g, x, n, c, []string{configure})
 	deps := []string{BootStep(n.Name)}
 	bootstrap := root == n.Name
 	if !bootstrap {

@@ -356,6 +356,9 @@ func majorMinor(v string) string {
 }
 
 func installCNPG(ctx context.Context, kc string, c *plan.Component, ns, ver string) error {
+	if c.Get("sql") != "" {
+		return fmt.Errorf("k8s-cnpg:sql= is not supported by this build yet")
+	}
 	manifest, err := fetch(ctx, "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v"+ver+"/cnpg-"+ver+".yaml")
 	if err != nil {
 		return err
