@@ -58,6 +58,8 @@ A deploy succeeds only when the environment works. `verify` checks each item bel
 2. Without `--fast` or `docker-image`: a real OS (`os:` value) with systemd as PID 1, packages from the vendor repository at the requested version, and services managed by systemd.
 3. Inside a node, the root user can run the database client without a password (`mysql`, `psql`, `mongosh`, `clickhouse-client`) **[07 #17]**.
 4. Default credentials and ports as in 1.2 item 8, so the commands in support notes keep working.
+5. `user=` and `password=` name a database user that exists with full privileges, and replication, proxies and tools connect as it. anydbver never creates a `user=` other than root, so its replicas fail to connect (`docs/ANYDBVER_ISSUES.md` 3.24).
+6. `start-db=0` installs and configures the server and leaves it stopped, on every database keyword.
 
 ### 2.2 Products
 
@@ -86,11 +88,12 @@ Each row needs a `verify` check and a harness case.
 | `psmdb` / `mongodb` `replica-set`, `master=` | primary | every member in the replica set |
 | `mongos-cfg`, `mongos-shard` | config and shard sets | `sh.status()` lists every shard |
 | `pbm` `s3=` | MinIO node | `pbm status` shows S3 storage, a backup completes |
+| `pgbackrest`, `pbm` `s3=` | `minio` on an OS node | as with `minio:docker-image`: same keys, bucket, port 9000 and TLS. anydbver's OS MinIO listens on 9443 with other keys and `s3=` cannot reach it |
 | `percona-search-mongodb` | local mongod | mongot health is SERVING |
 | `clickhouse` `master=` | root node | Keeper quorum, replicas listed in `system.clusters` |
 | `pmm-client` `server=nodeN[:port]` | PMM server | `pmm-admin list` shows the database service |
 | `ldap-master:nodeN` | `ldap` node | an LDAP user logs in to the database |
-| `kerberos-server=` | `kerberos` node | a Kerberos principal logs in to the database |
+| `kerberos-server=` | `kerberos` node | a Kerberos principal logs in to the database (PostgreSQL, PSMDB). Percona Server has no server-side Kerberos plugin, so there the principal gets a ticket on the node, as in anydbver |
 | `nfs-client:server=` | `nfs-server` node | the export is mounted |
 | `coroot-client:server=` | `coroot-server` node | the database is registered |
 | `k8s-*` operators, `k8s-minio`, `k8s-pmm`, `cert-manager` | k3d cluster | the database CR is ready, backups reach MinIO when configured |
