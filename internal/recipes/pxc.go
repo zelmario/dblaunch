@@ -226,7 +226,13 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: deps, Timeout: 15 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, pxcConfigureScript(n, c, members, bootstrap, pass))
+			state := ""
+			if !atLeast(mysqlVersion(c), "8.0") {
+				// 8.0 also keeps the wsrep position in InnoDB, and a joiner
+				// with only the state file fails IST: it gets a full SST.
+				state = galeraState(x.Shared("galera/"+root, newUUID), bootstrap)
+			}
+			_, err := x.Exec(ctx, n.Name, state+pxcConfigureScript(n, c, members, bootstrap, pass))
 			return err
 		},
 	})
@@ -313,6 +319,24 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 	// Joiners receive root's password from the donor with SST.
 	fmt.Fprintf(&b, "printf '[client]\\nuser=root\\npassword=%%s\\n' %s > /root/.my.cnf\nchmod 600 /root/.my.cnf\n", shellQuote(`"`+pass+`"`))
 	return b.String()
+}
+
+// galeraState writes a Galera state file on a node that never ran Galera.
+// Every member starts from the same data directory, built into the image,
+// so members that share a cluster UUID at seqno 0 join with IST instead of
+// a full SST from a donor that serves one joiner at a time. A node whose
+// state differs (one added later with --keep) gets a full SST as usual.
+// PXC 5.7 only.
+func galeraState(uuid string, bootstrap bool) string {
+	safe := 0
+	if bootstrap {
+		safe = 1
+	}
+	return fmt.Sprintf(`if [ ! -f /var/lib/mysql/grastate.dat ] && [ -d /var/lib/mysql/mysql ]; then
+printf '# GALERA saved state\nversion: 2.1\nuuid:    %s\nseqno:   0\nsafe_to_bootstrap: %d\n' > /var/lib/mysql/grastate.dat
+chown mysql: /var/lib/mysql/grastate.dat
+fi
+`, uuid, safe)
 }
 
 // pxcVerify proves the node is a synced member of a cluster of the

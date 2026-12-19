@@ -5,8 +5,10 @@ package recipes
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/docker"
@@ -20,6 +22,34 @@ import (
 type Ctx struct {
 	Plan  *plan.Plan
 	Scope docker.Scope
+
+	mu     sync.Mutex
+	shared map[string]string
+}
+
+// Shared returns the value stored under key for this deploy, calling gen
+// the first time. Nodes of one cluster use it to agree on generated ids.
+func (x *Ctx) Shared(key string, gen func() string) string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.shared == nil {
+		x.shared = map[string]string{}
+	}
+	v, ok := x.shared[key]
+	if !ok {
+		v = gen()
+		x.shared[key] = v
+	}
+	return v
+}
+
+// newUUID returns a random version 4 UUID.
+func newUUID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // Container returns the container name of a node.
