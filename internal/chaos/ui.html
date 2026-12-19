@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dblaunch chaos</title>
+<style>
+  :root { --bg:#fafaf9; --fg:#1c1917; --mute:#78716c; --line:#e7e5e4; --accent:#b45309; --bad:#b91c1c; --ok:#15803d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1c1917; --fg:#f5f5f4; --mute:#a8a29e; --line:#44403c; --accent:#f59e0b; --bad:#f87171; --ok:#4ade80; } }
+  body { font: 14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--fg); margin:0; padding:24px; max-width:1000px; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:15px; margin:24px 0 8px; }
+  .mute { color:var(--mute); }
+  table { border-collapse:collapse; width:100%; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-weight:600; color:var(--mute); }
+  button { font:inherit; padding:3px 10px; border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:4px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.danger { color:var(--bad); }
+  input, select { font:inherit; padding:3px 6px; border:1px solid var(--line); background:transparent; color:var(--fg); border-radius:4px; width:7em; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
+  .active { color:var(--accent); font-weight:600; } .unreachable { color:var(--bad); } .running { color:var(--ok); } .paused { color:var(--accent); }
+  #msg { min-height:1.5em; }
+  code { font-size:12px; }
+</style>
+</head>
+<body>
+<h1>Chaos for namespace <span id="ns"></span></h1>
+<div class="mute">Faults clear when you press Ctrl-C in the terminal, or after the idle TTL once this page is closed.</div>
+<div id="msg" class="mute"></div>
+
+<h2>Nodes</h2>
+<table><thead><tr><th>Node</th><th>IP</th><th>State</th><th>Shaping</th><th></th></tr></thead><tbody id="nodes"></tbody></table>
+
+<h2>Link</h2>
+<div class="row">
+  <select id="a"></select> to <select id="b"></select>
+  delay <input id="delay" placeholder="100ms">
+  jitter <input id="jitter" placeholder="20ms">
+  loss <input id="loss" placeholder="5%">
+  rate <input id="rate" placeholder="10mbit">
+</div>
+<div class="row">
+  <button onclick="setLink()">Apply</button>
+  <button onclick="partition()">Partition</button>
+  <button onclick="removeLink()">Remove</button>
+  <button onclick="measure()">Measure</button>
+  <button onclick="flap(false)">Flap</button>
+  <button onclick="flap(true)">Stop flap</button>
+</div>
+<div class="mute">Values may be ranges such as 50ms-150ms: they are drawn again on every apply, and every flux interval.</div>
+
+<h2>Links</h2>
+<table><thead><tr><th>Between</th><th>Settings</th><th></th></tr></thead><tbody id="links"></tbody></table>
+
+<h2>Disorder</h2>
+<div class="row">
+  flux every <input id="flux" placeholder="0"> s <button onclick="setFlux()">Set</button>
+  <span id="fluxNow" class="mute"></span>
+</div>
+<div class="row">
+  monkey every <input id="every" placeholder="15"> s
+  <button onclick="monkey(true)">Start</button><button onclick="monkey(false)">Stop</button>
+  <span id="monkeyNow" class="mute"></span>
+</div>
+<div class="row"><button class="danger" onclick="clearAll()">Clear everything</button></div>
+
+<script>
+const $ = id => document.getElementById(id);
+async function call(path, body, method) {
+  const r = await fetch(path, body === undefined ? {} : {method: method || 'POST', body: JSON.stringify(body)});
+  const v = await r.json();
+  if (!r.ok) throw new Error(v.error || r.statusText);
+  return v;
+}
+function say(t) { $('msg').textContent = t; }
+function pair() { return {a: $('a').value, b: $('b').value}; }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+async function act(node, action) { try { await call('/api/node', {node, action}); say(action + ' ' + node); refresh(); } catch (e) { say(e.message); } }
+async function setLink() {
+  const params = {};
+  for (const k of ['delay', 'jitter', 'loss', 'rate']) if ($(k).value) params[k] = $(k).value;
+  try { await call('/api/link', {...pair(), params}); say('link applied'); refresh(); } catch (e) { say(e.message); }
+}
+async function partition() { try { await call('/api/link', {...pair(), params: {loss: '100%'}}); say('partitioned'); refresh(); } catch (e) { say(e.message); } }
+async function removeLink(a, b) { try { await call('/api/link', a ? {a, b, remove: true} : {...pair(), remove: true}); say('link removed'); refresh(); } catch (e) { say(e.message); } }
+async function measure() {
+  const p = pair(); say('measuring ' + p.a + ' to ' + p.b + '...');
+  try { const m = await call('/api/measure?a=' + p.a + '&b=' + p.b);
+    say(p.a + ' to ' + p.b + ': ' + (m.reachable ? 'RTT ' + m.rtt_ms.toFixed(1) + 'ms (one-way ~' + m.one_way_ms.toFixed(1) + 'ms)' + (m.loss_percent ? ', ' + m.loss_percent + '% loss' : '') : 'unreachable (100% packet loss)'));
+  } catch (e) { say(e.message); }
+}
+async function flap(stop) { try { await call('/api/flap', {...pair(), stop}); say(stop ? 'flap stopped' : 'flapping: down 5 s, up 10 s'); refresh(); } catch (e) { say(e.message); } }
+async function setFlux() { try { await call('/api/flux', {seconds: parseInt($('flux').value || '0')}); refresh(); } catch (e) { say(e.message); } }
+async function monkey(on) { try { await call('/api/monkey', {on, interval: parseInt($('every').value || '15')}); refresh(); } catch (e) { say(e.message); } }
+async function clearAll() { try { await call('/api/clear', {}); say('cleared'); refresh(); } catch (e) { say(e.message); } }
+async function refresh() {
+  let t; try { t = await call('/api/topology'); } catch (e) { say(e.message); return; }
+  $('ns').textContent = t.namespace;
+  const names = (t.nodes || []).map(n => n.node);
+  for (const id of ['a', 'b']) {
+    const cur = $(id).value;
+    $(id).innerHTML = names.map(n => '<option>' + esc(n) + '</option>').join('');
+    if (names.includes(cur)) $(id).value = cur; else if (id === 'b' && names.length > 1) $(id).value = names[1];
+  }
+  $('nodes').innerHTML = (t.nodes || []).map(n =>
+    '<tr><td>' + esc(n.node) + '</td><td>' + esc(n.ip || '') + '</td><td class="' + esc(n.state) + '">' + esc(n.state) +
+    '</td><td class="' + esc(n.shaping) + '">' + esc(n.shaping) + '</td><td>' +
+    ['pause', 'unpause', 'kill', 'start'].map(a => '<button onclick="act(\'' + esc(n.node) + '\',\'' + a + '\')">' + a + '</button>').join(' ') +
+    '</td></tr>').join('');
+  $('links').innerHTML = (t.links || []).map(l =>
+    '<tr><td>' + esc(l.a) + ' and ' + esc(l.b) + ((t.flaps || []).includes([l.a, l.b].sort().join('|')) ? ' <span class="active">flapping</span>' : '') +
+    '</td><td><code>' + esc(Object.entries(l.params).map(([k, v]) => k + '=' + v).join(' ')) +
+    '</code></td><td><button onclick="removeLink(\'' + esc(l.a) + '\',\'' + esc(l.b) + '\')">remove</button></td></tr>').join('') ||
+    '<tr><td colspan="3" class="mute">No links</td></tr>';
+  $('fluxNow').textContent = t.flux ? 'on, every ' + t.flux + ' s' : 'off';
+  $('monkeyNow').textContent = t.monkey ? 'on' : 'off';
+}
+refresh(); setInterval(refresh, 2000);
+</script>
+</body>
+</html>

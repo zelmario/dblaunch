@@ -111,7 +111,7 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 	for _, c := range n.Components {
 		c := c
 		switch c.Keyword {
-		case "k3d", "cert-manager", "k8s-minio", "k8s-pmm", "k8s-pmm-ha":
+		case "k3d", "cert-manager", "k8s-minio", "k8s-pmm", "k8s-pmm-ha", "everest":
 			continue
 		}
 		if _, ok := k8s.Operators[c.Keyword]; !ok {
@@ -214,6 +214,11 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 		case "k8s-minio":
 			out = append(out, k8sCheck{c.Keyword, "MinIO serves bucket operator-testing", func(ctx context.Context) error {
 				return k8s.MinIOReady(ctx, kc)
+			}})
+		case "everest":
+			out = append(out, k8sCheck{c.Keyword, "admin logs in to Everest and reads its version", func(ctx context.Context) error {
+				_, err := k8s.EverestCheck(ctx, kc)
+				return err
 			}})
 		case "k8s-pmm-ha":
 			out = append(out, k8sCheck{c.Keyword, "every PMM HA replica is ready and admin logs in through HAProxy", func(ctx context.Context) error {
