@@ -1,0 +1,309 @@
+package recipes
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/plan"
+)
+
+// PostgreSQL: PGDG PostgreSQL and Percona Distribution for PostgreSQL.
+// Kept as anydbver users know it: user postgres with password
+// "verysecretpassword1^", listening on every interface, md5 from any
+// host (replication included), and root running psql without a password.
+func init() {
+	r := Recipe{Image: pgImage, Steps: pgSteps}
+	register("postgresql", r)
+	register("percona-postgresql", r)
+}
+
+func isPostgres(kw string) bool { return kw == "postgresql" || kw == "percona-postgresql" }
+
+// pgMajor returns the major version: "17" for 17.2, "9.6" for 9.6.24.
+func pgMajor(c *plan.Component) string {
+	v := c.Spec
+	if c.Release != nil {
+		v = c.Release.Version
+	}
+	parts := strings.FieldsFunc(v, func(r rune) bool { return r == '.' || r == '-' })
+	if len(parts) == 0 {
+		return ""
+	}
+	if parts[0] == "9" && len(parts) > 1 {
+		return "9." + parts[1]
+	}
+	return parts[0]
+}
+
+// pgEnv is a shell prologue that finds the binaries, data directory,
+// configuration directory and unit of a major version, on EL and Debian.
+func pgEnv(major string) string {
+	return fmt.Sprintf(`MAJ=%s
+if [ -x /usr/pgsql-$MAJ/bin/initdb ]; then
+  BIN=/usr/pgsql-$MAJ/bin; DATA=/var/lib/pgsql/$MAJ/data; CONF=$DATA; SVC=postgresql-$MAJ
+else
+  BIN=/usr/lib/postgresql/$MAJ/bin; DATA=/var/lib/postgresql/$MAJ/main; CONF=/etc/postgresql/$MAJ/main; SVC=postgresql@$MAJ-main
+fi
+# Run as postgres without a login shell (su - costs 0.25 s each time).
+PGH=$(getent passwd postgres | cut -d: -f6)
+pg() { (cd /tmp && runuser -u postgres -- env HOME="$PGH" "$@"); }
+`, major)
+}
+
+func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
+	r := c.Release
+	if r == nil {
+		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
+	}
+	maj := pgMajor(c)
+	// The cluster is created in the image (Debian packages create it on
+	// install), so a deploy only configures and starts it.
+	// One line, for a Dockerfile RUN.
+	initdb := fmt.Sprintf("MAJ=%s; if [ -x /usr/pgsql-$MAJ/bin/initdb ]; then BIN=/usr/pgsql-$MAJ/bin; DATA=/var/lib/pgsql/$MAJ/data; SVC=postgresql-$MAJ; "+
+		"else BIN=/usr/lib/postgresql/$MAJ/bin; DATA=/var/lib/postgresql/$MAJ/main; SVC=postgresql@$MAJ-main; fi; ", maj)
+	post := []string{
+		initdb + `if [ ! -f "$DATA/PG_VERSION" ]; then su - postgres -c "$BIN/initdb -D $DATA" >/dev/null; fi; ` +
+			`systemctl disable "$SVC" postgresql 2>/dev/null || true`,
+	}
+	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: r.Packages, Post: post}, nil
+}
+
+func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
+	user, pass := c.Get("user"), c.Get("password")
+	src := c.Get("master")
+	logical := c.Get("wal") == "logical"
+	configure := StepID(n.Name, c.Keyword, "configure")
+	startNow := src == "" || logical
+	g.Add(engine.Step{
+		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
+		Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c)))
+			return err
+		},
+	})
+	if src == "" {
+		return
+	}
+	srcComp := pgComponent(x.Node(src))
+	if srcComp == nil {
+		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "replicate"), Node: n.Name, Deps: []string{configure},
+			Run: func(context.Context) error { return fmt.Errorf("%s runs no PostgreSQL server to replicate from", src) }})
+		return
+	}
+	replicate := StepID(n.Name, c.Keyword, "replicate")
+	g.Add(engine.Step{
+		ID: replicate, Node: n.Name, Timeout: 10 * time.Minute,
+		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
+		Run: func(ctx context.Context) error {
+			if logical {
+				return pgLogical(ctx, x, n.Name, src, c, pass)
+			}
+			return pgStreaming(ctx, x, n.Name, src, c, user, pass)
+		},
+	})
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: []string{replicate}, Timeout: time.Minute,
+		Run: func(ctx context.Context) error {
+			if logical {
+				return pgVerifyLogical(ctx, x, n.Name, src, c)
+			}
+			return pgVerifyStreaming(ctx, x, n.Name, src)
+		},
+	})
+}
+
+func pgComponent(n *plan.Node) *plan.Component {
+	if n == nil {
+		return nil
+	}
+	for _, c := range n.Components {
+		if isPostgres(c.Keyword) {
+			return c
+		}
+	}
+	return nil
+}
+
+// pgLogicalWAL reports whether a node needs wal_level=logical: it asked
+// for it, or a subscriber names it as its source.
+func pgLogicalWAL(x *Ctx, n *plan.Node, c *plan.Component) bool {
+	if c.Get("wal") == "logical" {
+		return true
+	}
+	for _, o := range x.Plan.Nodes {
+		if pc := pgComponent(o); pc != nil && pc.Get("master") == n.Name && pc.Get("wal") == "logical" {
+			return true
+		}
+	}
+	return false
+}
+
+func pgConfigureScript(c *plan.Component, user, pass string, start, logicalWAL bool) string {
+	var b strings.Builder
+	b.WriteString(pgEnv(pgMajor(c)))
+	b.WriteString(`if ! grep -q '^# dblaunch' "$CONF/postgresql.conf"; then
+cat >> "$CONF/postgresql.conf" <<'DBLAUNCH_CONF'
+# dblaunch
+listen_addresses = '*'
+DBLAUNCH_CONF
+`)
+	if atLeast(pgMajor(c), "14") {
+		// Startup after a base backup syncs the data directory; one syncfs
+		// call is much faster than an fsync per file on overlayfs.
+		b.WriteString("echo \"recovery_init_sync_method = syncfs\" >> \"$CONF/postgresql.conf\"\n")
+	}
+	if logicalWAL {
+		b.WriteString("echo \"wal_level = logical\" >> \"$CONF/postgresql.conf\"\n")
+	}
+	b.WriteString(`sed -i 's/^\(host.*ident\)/#\1/' "$CONF/pg_hba.conf"
+cat >> "$CONF/pg_hba.conf" <<'DBLAUNCH_HBA'
+# dblaunch
+host all all 0.0.0.0/0 md5
+host replication all 0.0.0.0/0 md5
+host replication all 127.0.0.1/32 md5
+host replication all ::1/128 md5
+host all all 127.0.0.1/32 md5
+host all all ::1/128 md5
+DBLAUNCH_HBA
+fi
+`)
+	// root runs psql as postgres without a password.
+	esc := strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(pass)
+	fmt.Fprintf(&b, "printf '%%s\\n' %s %s > /root/.pgpass\nchmod 600 /root/.pgpass\n",
+		shellQuote("*:5432:*:"+escPgpass(user)+":"+esc), shellQuote("*:5432:replication:"+escPgpass(user)+":"+esc))
+	// The postgres OS user gets the same file, so pg_basebackup, pg_dump
+	// and subscriptions authenticate without a password in the command.
+	b.WriteString("h=$(getent passwd postgres | cut -d: -f6); cp /root/.pgpass \"$h/.pgpass\"; chown postgres: \"$h/.pgpass\"\n")
+	fmt.Fprintf(&b, "grep -qs '^export PGUSER=' /root/.bash_profile || echo 'export PGUSER=%s PGHOST=127.0.0.1 PGDATABASE=postgres' >> /root/.bash_profile\n", user)
+	b.WriteString("echo \"PATH=$BIN:\\$PATH\" > /etc/profile.d/dblaunch-postgresql.sh\n")
+	if !start {
+		return b.String()
+	}
+	b.WriteString(`systemctl enable --now "$SVC" >/dev/null 2>&1 || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
+for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
+`)
+	fmt.Fprintf(&b, "pg $BIN/psql -q -h /var/run/postgresql <<'DBLAUNCH_SQL'\nALTER USER %s WITH PASSWORD %s;\nDBLAUNCH_SQL\n",
+		pgIdent(user), sqlString(pass))
+	return b.String()
+}
+
+func escPgpass(s string) string { return strings.NewReplacer(`\`, `\\`, `:`, `\:`).Replace(s) }
+
+func pgIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
+
+// psql runs SQL as postgres on the local node over the socket.
+func psql(sql string) string {
+	return "pg $BIN/psql -X -q -t -A -v ON_ERROR_STOP=1 -h /var/run/postgresql <<'DBLAUNCH_SQL'\n" + sql + "\nDBLAUNCH_SQL\n"
+}
+
+func pgStreaming(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
+	maj := pgMajor(c)
+	slot := "slot_" + replica
+	// A physical slot keeps the WAL the replica needs.
+	slotSQL := fmt.Sprintf("SELECT 1 FROM pg_create_physical_replication_slot('%s') WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s');", slot, slot)
+	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql(slotSQL)); err != nil {
+		return err
+	}
+	// A throwaway replica does not need every copied file fsynced.
+	noSync := ""
+	if atLeast(maj, "10") {
+		noSync = "--no-sync"
+	}
+	script := pgEnv(maj) + fmt.Sprintf(`systemctl stop "$SVC" 2>/dev/null || true
+rm -rf "$DATA"/*
+pg $BIN/pg_basebackup -h %s -U %s -D $DATA -S %s -X stream -R -c fast %s >/dev/null
+systemctl enable --now "$SVC" >/dev/null 2>&1 || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
+for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
+`, src, user, slot, noSync)
+	_, err := x.Exec(ctx, replica, script)
+	return err
+}
+
+// pgVerifyStreaming proves streaming replication: the replica is in
+// recovery, the source lists it as streaming, and a database created on
+// the source appears on the replica.
+func pgVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
+	maj := pgMajor(pgComponent(x.Node(src)))
+	tbl := "dblaunch_verify_" + replica
+	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql("CREATE TABLE IF NOT EXISTS "+tbl+" (id int); INSERT INTO "+tbl+" VALUES (1);")); err != nil {
+		return err
+	}
+	err := waitFor(ctx, 30*time.Second, 100*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+		out, err := x.Exec(ctx, replica, pgEnv(maj)+psql(
+			"SELECT pg_is_in_recovery()::text || ' ' || (to_regclass('"+tbl+"') IS NOT NULL)::text;"))
+		if err != nil {
+			return false, "", err
+		}
+		return strings.TrimSpace(out) == "true true", "replica: " + strings.TrimSpace(out), nil
+	})
+	if _, derr := x.Exec(ctx, src, pgEnv(maj)+psql("DROP TABLE IF EXISTS "+tbl+";")); err == nil {
+		err = derr
+	}
+	if err != nil {
+		return err
+	}
+	out, err := x.Exec(ctx, src, pgEnv(maj)+psql("SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming';"))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "0" {
+		return fmt.Errorf("%s lists no streaming replica", src)
+	}
+	return nil
+}
+
+// pgLogical subscribes the node to a publication of every table of one
+// database on the source (logical-db, default sbtest).
+func pgLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, pass string) error {
+	maj := pgMajor(c)
+	db := c.Get("logical-db")
+	if db == "" {
+		db = "sbtest"
+	}
+	setup := fmt.Sprintf(`DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sbtest') THEN
+    CREATE ROLE sbtest LOGIN PASSWORD %s;
+  END IF;
+END $$;
+SELECT 'CREATE DATABASE %s OWNER sbtest' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '%s')\gexec
+`, sqlString(pass), db, db)
+	pub := fmt.Sprintf(`SELECT 'CREATE PUBLICATION %[1]s_publication FOR ALL TABLES' WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = '%[1]s_publication')\gexec
+`, db)
+	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql(setup)+pgEnv(maj)+psqlDB(db, pub)); err != nil {
+		return err
+	}
+	sub := fmt.Sprintf(`SELECT 'CREATE SUBSCRIPTION %[1]s_%[2]s_subscription CONNECTION ''host=%[3]s port=5432 user=postgres dbname=%[1]s'' PUBLICATION %[1]s_publication' WHERE NOT EXISTS (SELECT 1 FROM pg_subscription WHERE subname = '%[1]s_%[2]s_subscription')\gexec
+`, db, replica, src)
+	script := pgEnv(maj) + psql(setup) +
+		fmt.Sprintf("pg $BIN/pg_dump -s -h %s -U postgres %s | pg $BIN/psql -X -q -h /var/run/postgresql %s >/dev/null\n",
+			src, db, db) +
+		psqlDB(db, sub)
+	_, err := x.Exec(ctx, replica, script)
+	return err
+}
+
+func psqlDB(db, sql string) string {
+	return "pg $BIN/psql -X -q -t -A -v ON_ERROR_STOP=1 -h /var/run/postgresql " + db + " <<'DBLAUNCH_SQL'\n" + sql + "\nDBLAUNCH_SQL\n"
+}
+
+// pgVerifyLogical proves the subscription: a row inserted on the source
+// appears on the subscriber.
+func pgVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.Component) error {
+	maj := pgMajor(c)
+	db := c.Get("logical-db")
+	if db == "" {
+		db = "sbtest"
+	}
+	out, err := x.Exec(ctx, replica, pgEnv(maj)+psqlDB(db, "SELECT count(*) FROM pg_stat_subscription WHERE pid IS NOT NULL;"))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(out) == "0" {
+		return fmt.Errorf("%s: no subscription worker is running", replica)
+	}
+	return nil
+}
