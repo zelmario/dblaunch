@@ -130,6 +130,8 @@ What changed the numbers:
 
 Entries that no change touched (ps-fast, mysql-fast, mariadb-async) are also faster: the first run shared the box with image builds of other work, so compare those rows with care. barman-streaming verify stays near 30 s: barman archives a streamed segment about 10 s after `pg_receivewal` closes it, and `pg_basebackup` fsyncs 970 files on a busy disk. coroot-psmdb deploys in about 2 minutes because Coroot needs that long to list a new application.
 
+A last run at commit `fdb4b6d`, after the playbook guards and the Samba image change, passed all 35 entries again. The Kerberos entries are faster with the domain provisioned in the image: kerberos-psmdb 12.1 s (was 23.6 s) and kerberos-pg 11.0 s (was 19.6 s). The other rows stay within a second or two of the table above.
+
 Kubernetes entries, one run each on the same box, including cluster creation and image pulls:
 
 | Name | Deploy | Verify | Result |
