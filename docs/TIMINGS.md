@@ -8,6 +8,22 @@ anydbver comparisons are measured at the end of Phase 2, side by side on the sam
 
 Ubuntu 24.04, kernel 6.8, 20 cores, 31 GB RAM, Docker 29.9.1, cgroup v2.
 
+## dbLaunch against anydbver (2026-12-19)
+
+Both tools ran on the test box with `tools/baseline/compare.sh`: anydbver v0.1.58 (the release binary, freshly installed) and dbLaunch at `206c145`. Each topology was deployed twice per tool. Before the run, `dblaunch destroy --remove-cache` removed every dbLaunch image, so the first cold deploy of each tool also paid for its shared base images.
+
+| Topology | anydbver cold | anydbver warm | dbLaunch cold | dbLaunch warm |
+|---|---|---|---|---|
+| `ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node0` | 123.7 s | 134.4 s | 179.2 s | 9.5 s |
+| `pxc:8.0 node1 pxc:8.0,master=node0,galera node2 pxc:8.0,master=node0,galera` | 449.9 s | 331.4 s | 172.7 s | 14.5 s |
+| `pg:17 node1 pg:17,master=node0` | 84.1 s | 92.1 s | 34.1 s | 3.1 s |
+| `psmdb:8.0,replica-set=rs0` with two members, `master=node0` | 81.0 s | 94.2 s | 73.1 s | 7.0 s |
+| `ppg:17 patroni` with two replicas, `patroni:master=node0` | failed | 109.4 s | 63.3 s | 8.7 s |
+
+1. **Warm deploys are 10 to 30 times faster.** anydbver runs Ansible and installs packages on every deploy, so its second run is no faster than its first. dbLaunch reuses the node images it built, and only the configure steps run.
+2. **Cold deploys are faster except for the first one.** dbLaunch's first deploy (PS 8.4, 179.2 s) built the EL base image as well. anydbver pulls a prebuilt image instead.
+3. **anydbver's cold Patroni deploy failed.** Its log was overwritten by the warm run, so the cause is not recorded. The script now keeps one log per run.
+
 ## Base images (L0)
 
 | OS | Cold build | Boot to `running` |

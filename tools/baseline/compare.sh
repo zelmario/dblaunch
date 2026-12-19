@@ -20,14 +20,15 @@ TOPOLOGIES=(
 
 # run <tool> <namespace> <args>: prints the seconds a deploy took, or "failed".
 run() {
-  local tool=$1 ns=$2; shift 2
+  local tool=$1 ns=$2 log; shift 2
+  log=/tmp/$ns-$(date +%s).log
   $tool -n "$ns" destroy >/dev/null 2>&1
   local t0; t0=$(date +%s.%N)
   # shellcheck disable=SC2068 # the DSL is word split on purpose
-  if $tool -n "$ns" deploy $@ >"/tmp/$ns.log" 2>&1; then
+  if $tool -n "$ns" deploy $@ >"$log" 2>&1; then
     printf '%.1f s' "$(echo "$(date +%s.%N) - $t0" | bc)"
   else
-    printf 'failed'
+    printf 'failed (%s)' "$log"
   fi
 }
 
