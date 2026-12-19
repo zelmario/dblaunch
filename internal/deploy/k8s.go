@@ -266,6 +266,13 @@ func k8sTarget(n *plan.Node, c *plan.Component) (*k8s.S3Target, error) {
 			minio = m
 		}
 	}
+	if !c.Has("s3") && !c.Has("bucket") &&
+		(c.Keyword == "cloudnative-pg-operator" || c.Keyword == "percona-server-mysql-operator") {
+		// k8s-minio implies backups only for the operators that wire
+		// them. These deploy without backups, as with anydbver; s3= or
+		// bucket= on them is refused by the installer.
+		return nil, nil
+	}
 	t, err := k8s.TargetFor(c, minio)
 	if t == nil || err != nil {
 		return t, err
