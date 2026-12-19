@@ -32,6 +32,9 @@ func mysqlClientPackage(o images.OS) string {
 	switch {
 	case o.Name == "el7":
 		return "mariadb"
+	case o.Name == "el10":
+		// EL 10 names the client after its series.
+		return "mysql8.4"
 	case o.Family == images.FamilyEL:
 		return "mysql"
 	case o.Family == images.FamilyDebian:

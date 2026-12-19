@@ -93,3 +93,8 @@ proxysql-bookworm  | os:bookworm pxc:8.0 node1 os:bookworm pxc:8.0,master=node0,
 pmm-clients-jammy  | pmm:3.7.0,docker-image,port=12443 node1 os:jammy ps:8.4 pxb pmm-client:3.9.1-1,server=node0:8443 node2 os:jammy pxc:8.0 pmm-client:3.9.1-1,server=node0:8443 node3 os:jammy pg:17 pmm-client:3.9.1-1,server=node0:8443
 mariadb-galera-haproxy-jammy | os:jammy mariadb:11.4,galera node1 os:jammy mariadb:11.4,master=node0,galera node2 os:jammy mariadb:11.4,master=node0,galera node3 os:jammy haproxy-galera:node0,node1,node2
 psmdb-sharded-jammy | node0 os:jammy psmdb:8.0,replica-set=rs0,role=shard node1 os:jammy psmdb:8.0,replica-set=rs0,role=shard,master=node0 node2 os:jammy psmdb:8.0,replica-set=cfg0,role=cfg node3 os:jammy psmdb:8.0 mongos-cfg:cfg0/node2 mongos-shard:rs0/node0,node1
+# EL 9 and EL 10 multi-node
+patroni-el9         | os:el9 ppg:17 patroni pgbackrest node1 os:el9 ppg:17,master=node0 patroni:master=node0 pgbackrest node2 os:el9 haproxy-patroni:node0,node1
+pxc-el9             | os:el9 pxc:8.0 node1 os:el9 pxc:8.0,master=node0,galera
+ps-tools-el10       | os:el10 ps:8.4 node1 os:el10 ps:8.4,master=node0 node2 os:el10 percona-proxysql:master=node0 node3 os:el10 percona-orchestrator:master=node0
+psmdb-pbm-el10      | os:el10 psmdb:8.0,replica-set=rs0 pbm node1 os:el10 psmdb:8.0,replica-set=rs0,master=node0 pbm
