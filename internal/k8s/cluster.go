@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -42,6 +45,9 @@ type ClusterOptions struct {
 	// its HTTPS port published on the host at Ingress (default 443).
 	IngressType string
 	Ingress     string
+	// RegistryCache is a registry mirror for docker.io (http://host:port),
+	// tried before dbLaunch's own cache, as anydbver's registry-cache=.
+	RegistryCache string
 }
 
 // registry mirrors: one pull-through cache per upstream registry, shared
@@ -60,10 +66,14 @@ var mirrors = []struct{ name, host, upstream string }{
 // but their storage is a named volume shared by every namespace, so the
 // cache outlives them. Failures only cost speed: k3d then pulls from the
 // registries directly.
-func ensureMirrors(ctx context.Context, s docker.Scope) (string, error) {
+func ensureMirrors(ctx context.Context, s docker.Scope, cache string) (string, error) {
 	var b strings.Builder
 	b.WriteString("mirrors:\n")
 	for _, m := range mirrors {
+		if cache != "" && m.host == "docker.io" {
+			fmt.Fprintf(&b, "  %q:\n    endpoint:\n      - %s\n      - http://%s:5000\n", m.host, cache,
+				s.Container(strings.TrimPrefix(m.name, "dblaunch-")))
+		}
 		name := s.Container(strings.TrimPrefix(m.name, "dblaunch-"))
 		out, _ := docker.Run(ctx, "ps", "-a", "-q", "--filter", "name=^"+name+"$")
 		if strings.TrimSpace(out) == "" {
@@ -79,7 +89,9 @@ func ensureMirrors(ctx context.Context, s docker.Scope) (string, error) {
 		} else {
 			_, _ = docker.Run(ctx, "start", name)
 		}
-		fmt.Fprintf(&b, "  %q:\n    endpoint:\n      - http://%s:5000\n", m.host, name)
+		if cache == "" || m.host != "docker.io" {
+			fmt.Fprintf(&b, "  %q:\n    endpoint:\n      - http://%s:5000\n", m.host, name)
+		}
 	}
 	dir := filepath.Join(DataDir(), "k8s")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -130,7 +142,13 @@ func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOp
 		}
 		args = append(args, "--k3s-arg", "--disable=traefik@server:0", "-p", port+":"+port+"@loadbalancer")
 	}
-	if reg, err := ensureMirrors(ctx, s); err == nil {
+	reg, err := ensureMirrors(ctx, s, o.RegistryCache)
+	if err != nil && o.RegistryCache != "" {
+		// Without dbLaunch's caches, registry-cache= still applies.
+		reg = filepath.Join(DataDir(), "k8s", s.Network()+"-registries.yaml")
+		err = os.WriteFile(reg, []byte(fmt.Sprintf("mirrors:\n  \"docker.io\":\n    endpoint:\n      - %s\n", o.RegistryCache)), 0o644)
+	}
+	if err == nil {
 		args = append(args, "--registry-config", reg)
 	}
 	if _, err := run(ctx, nil, "k3d", args...); err != nil {
@@ -180,6 +198,7 @@ func DeleteClusters(ctx context.Context, s docker.Scope) error {
 			continue
 		}
 		seen[name] = true
+		stopPortForward(KubeconfigPath(name))
 		if _, err := run(ctx, nil, "k3d", "cluster", "delete", name); err != nil {
 			return err
 		}
@@ -216,6 +235,10 @@ func waitUntil(ctx context.Context, timeout, interval time.Duration, f func(cont
 	last := ""
 	for {
 		ok, detail, err := f(ctx)
+		var stop *stopError
+		if errors.As(err, &stop) {
+			return stop.err
+		}
 		if err != nil && ctx.Err() == nil {
 			last = err.Error()
 		} else if ok {
@@ -253,3 +276,38 @@ func InstallIngress(ctx context.Context, kc string, o ClusterOptions) error {
 	_, err := run(ctx, helmEnv(kc), "helm", append(args, "--wait", "--timeout", "5m")...)
 	return err
 }
+
+// RegistryCacheCheck proves k3s pulled docker.io images through the
+// registry-cache: the cache's catalog lists the rancher/ images k3s runs.
+func RegistryCacheCheck(ctx context.Context, s docker.Scope, cache string) error {
+	u := strings.TrimSuffix(cache, "/") + "/v2/_catalog?n=1000"
+	return waitUntil(ctx, 30*time.Second, 3*time.Second, func(ctx context.Context) (bool, string, error) {
+		out := ""
+		if req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil); err == nil {
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				b, _ := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				out = string(b)
+			}
+		}
+		if out == "" {
+			// The cache may answer only on the namespace network.
+			o, err := docker.Run(ctx, "run", "--rm", "--network", s.Network(), "docker.io/curlimages/curl:latest", "-sf", u)
+			if err != nil {
+				return false, "", err
+			}
+			out = o
+		}
+		if strings.Contains(out, "rancher/") {
+			return true, "", nil
+		}
+		return false, "the catalog of " + cache + " lists no rancher/ image: " + strings.TrimSpace(out), nil
+	})
+}
+
+// stopError ends a waitUntil at once: the state is final, not pending.
+type stopError struct{ err error }
+
+func (e *stopError) Error() string { return e.err.Error() }
+
+func stop(err error) error { return &stopError{err} }

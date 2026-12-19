@@ -63,10 +63,9 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 			}
 			opts.Nodes = nn
 		}
-		for _, unsupported := range []string{"registry-cache"} {
-			if c.Get(unsupported) != "" {
-				return fmt.Errorf("%s: k3d:%s= is not supported by this build yet", n.Name, unsupported)
-			}
+		opts.RegistryCache = c.Get("registry-cache")
+		if rc := opts.RegistryCache; rc != "" && !strings.HasPrefix(rc, "http://") && !strings.HasPrefix(rc, "https://") {
+			opts.RegistryCache = "http://" + rc
 		}
 		create := recipes.StepID(n.Name, "k3d", "create")
 		g.Add(engine.Step{ID: create, Node: n.Name, Deps: []string{tools, "namespace/network"}, Timeout: 10 * time.Minute,
@@ -97,6 +96,10 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 					}
 					return k8s.PMMReady(ctx, kc)
 				}})
+		case "k8s-pmm-ha":
+			id := k8sStepID(n, c, "install")
+			g.Add(engine.Step{ID: id, Node: n.Name, Deps: []string{boot}, Timeout: 45 * time.Minute,
+				Run: func(ctx context.Context) error { return k8s.InstallPMMHA(ctx, kc, c) }})
 		case "k8s-minio":
 			id := k8sStepID(n, c, "install")
 			g.Add(engine.Step{ID: id, Node: n.Name, Deps: []string{boot}, Timeout: 10 * time.Minute,
@@ -108,20 +111,32 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 	for _, c := range n.Components {
 		c := c
 		switch c.Keyword {
-		case "k3d", "cert-manager", "k8s-minio", "k8s-pmm":
+		case "k3d", "cert-manager", "k8s-minio", "k8s-pmm", "k8s-pmm-ha":
 			continue
 		}
 		if _, ok := k8s.Operators[c.Keyword]; !ok {
 			return fmt.Errorf("%s: %s is not supported by this build yet", n.Name, c.Keyword)
 		}
-		if c.Has("standby") {
-			return fmt.Errorf("%s: %s,standby is not supported by this build yet (it needs the backup repository on k8s-minio)", n.Name, c.Keyword)
+		t, err := k8sTarget(n, c)
+		if err != nil {
+			return fmt.Errorf("%s: %s: %w", n.Name, c.Keyword, err)
 		}
-		if c.Get("s3") != "" || c.Get("bucket") != "" {
-			return fmt.Errorf("%s: %s backups to S3 are not supported by this build yet", n.Name, c.Keyword)
+		var primary *plan.Component
+		if c.Has("standby") {
+			if c.Keyword != "percona-postgresql-operator" {
+				return fmt.Errorf("%s: %s: standby applies to k8s-pg only", n.Name, c.Keyword)
+			}
+			if primary = standbySource(n, c); primary == nil {
+				return fmt.Errorf("%s: k8s-pg,standby needs a k8s-pg without standby on the node to follow", n.Name)
+			}
+			if t == nil {
+				return fmt.Errorf("%s: k8s-pg,standby reads its primary's backup repository: add k8s-minio to the node, or s3=", n.Name)
+			}
 		}
 		if c.Has("helm") {
-			return fmt.Errorf("%s: %s,helm is not supported by this build yet (drop helm to install the operator bundle)", n.Name, c.Keyword)
+			if _, ok := k8s.HelmCharts(c.Keyword); !ok {
+				return fmt.Errorf("%s: %s,helm: this operator has no Helm chart", n.Name, c.Keyword)
+			}
 		}
 		install := k8sStepID(n, c, "install")
 		deps := append([]string(nil), infra...)
@@ -139,12 +154,21 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 			// Operators share CRDs and cluster roles: apply one at a time.
 			deps = append(deps, prev)
 		}
-		g.Add(engine.Step{ID: install, Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,
-			Run: func(ctx context.Context) error { return k8s.InstallOperator(ctx, kc, c) }})
+		if primary != nil {
+			// The standby restores from the primary's first full backup.
+			deps = append(deps, k8sStepID(n, primary, "ready"))
+		}
+		g.Add(engine.Step{ID: install, Node: n.Name, Deps: deps, Timeout: 15 * time.Minute,
+			Run: func(ctx context.Context) error { return k8s.InstallOperator(ctx, kc, c, t) }})
 		g.Add(engine.Step{ID: k8sStepID(n, c, "ready"), Node: n.Name, Deps: []string{install}, Timeout: 25 * time.Minute,
 			Run: func(ctx context.Context) error {
 				if err := k8s.WaitReady(ctx, kc, c, 20*time.Minute); err != nil {
 					return err
+				}
+				if t != nil && !c.Has("standby") && (c.Keyword == "percona-postgresql-operator" || c.Keyword == "crunchy-postgres-operator") {
+					if err := k8s.WaitInitialBackup(ctx, kc, c, 10*time.Minute); err != nil {
+						return err
+					}
 				}
 				return k8s.Query(ctx, kc, c)
 			}})
@@ -170,6 +194,14 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 				_, err := k8s.Kubectl(ctx, kc, "wait", "--for=condition=Ready", "node", "--all", "--timeout=30s")
 				return err
 			}})
+			if rc := c.Get("registry-cache"); rc != "" {
+				if !strings.HasPrefix(rc, "http://") && !strings.HasPrefix(rc, "https://") {
+					rc = "http://" + rc
+				}
+				out = append(out, k8sCheck{c.Keyword, "k3s pulled docker.io images through " + rc, func(ctx context.Context) error {
+					return k8s.RegistryCacheCheck(ctx, s, rc)
+				}})
+			}
 		case "cert-manager":
 			out = append(out, k8sCheck{c.Keyword, "cert-manager deployments are available", func(ctx context.Context) error {
 				_, err := k8s.Kubectl(ctx, kc, "-n", "cert-manager", "wait", "--for=condition=Available", "deployment", "--all", "--timeout=30s")
@@ -183,6 +215,10 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 			out = append(out, k8sCheck{c.Keyword, "MinIO serves bucket operator-testing", func(ctx context.Context) error {
 				return k8s.MinIOReady(ctx, kc)
 			}})
+		case "k8s-pmm-ha":
+			out = append(out, k8sCheck{c.Keyword, "every PMM HA replica is ready and admin logs in through HAProxy", func(ctx context.Context) error {
+				return k8s.PMMHAReady(ctx, kc, c)
+			}})
 		default:
 			if _, ok := k8s.Operators[c.Keyword]; !ok {
 				continue
@@ -194,9 +230,63 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 				}
 				return k8s.Query(ctx, kc, c)
 			}})
+			t, err := k8sTarget(n, c)
+			switch {
+			case err != nil:
+			case c.Has("standby"):
+				if p := standbySource(n, c); p != nil {
+					out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("standby %s in %s replays a row written on %s in %s", name, ns, k8s.ClusterNameOf(p), k8s.Namespace(p)),
+						func(ctx context.Context) error { return k8s.StandbyCheck(ctx, kc, p, c) }})
+				}
+			case t != nil && c.Keyword != "cloudnative-pg-operator" && c.Keyword != "percona-server-mysql-operator":
+				where := "MinIO bucket " + t.Bucket
+				if !t.MinIO {
+					where = t.Endpoint() + "/" + t.Bucket
+				}
+				out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("a backup of %s in %s reaches %s", name, ns, where),
+					func(ctx context.Context) error { return k8s.BackupCheck(ctx, kc, c, t) }})
+			}
 		}
 	}
 	return out
+}
+
+// k8sTarget is where an operator component sends backups: s3=, else the
+// node's k8s-minio. A PostgreSQL cluster gets its own repository path in
+// the bucket; a standby reads its primary's.
+func k8sTarget(n *plan.Node, c *plan.Component) (*k8s.S3Target, error) {
+	var minio *plan.Component
+	for _, m := range n.Components {
+		if m.Keyword == "k8s-minio" {
+			minio = m
+		}
+	}
+	t, err := k8s.TargetFor(c, minio)
+	if t == nil || err != nil {
+		return t, err
+	}
+	switch c.Keyword {
+	case "percona-postgresql-operator", "crunchy-postgres-operator":
+		src := c
+		if c.Has("standby") {
+			if p := standbySource(n, c); p != nil {
+				src = p
+			}
+		}
+		t.RepoPath = k8s.PGRepoPath(k8s.Namespace(src), k8s.ClusterNameOf(src))
+	}
+	return t, nil
+}
+
+// standbySource is the k8s-pg cluster a standby follows: the first k8s-pg
+// on the node without standby.
+func standbySource(n *plan.Node, c *plan.Component) *plan.Component {
+	for _, m := range n.Components {
+		if m.Keyword == c.Keyword && !m.Has("standby") {
+			return m
+		}
+	}
+	return nil
 }
 
 func isCertManagerStep(id string) bool { return strings.Contains(id, "/cert-manager/") }

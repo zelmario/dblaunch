@@ -67,6 +67,9 @@ func Namespace(c *plan.Component) string {
 
 // ClusterNameOf is the CR name.
 func ClusterNameOf(c *plan.Component) string {
+	if ch, ok := helmCharts[c.Keyword]; ok && c.Has("helm") {
+		return helmFullname(helmRelease(c), ch[1])
+	}
 	if n := c.Get("cluster-name"); n != "" {
 		return n
 	}
@@ -148,7 +151,8 @@ func InstallCertManager(ctx context.Context, kc string, c *plan.Component) error
 
 // InstallOperator installs an operator in its namespace and applies its
 // database cluster.
-func InstallOperator(ctx context.Context, kc string, c *plan.Component) error {
+// t, when not nil, is where the cluster sends its backups.
+func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Target) error {
 	op, ok := Operators[c.Keyword]
 	if !ok {
 		return fmt.Errorf("%s is not supported by this build yet", c.Keyword)
@@ -158,11 +162,20 @@ func InstallOperator(ctx context.Context, kc string, c *plan.Component) error {
 	if out, err := Kubectl(ctx, kc, "create", "namespace", ns); err != nil && !strings.Contains(out, "AlreadyExists") {
 		return err
 	}
+	if err := ensureBucket(ctx, kc, t); err != nil {
+		return err
+	}
 	switch c.Keyword {
 	case "cloudnative-pg-operator":
+		if t != nil {
+			return fmt.Errorf("k8s-cnpg: backups to S3 are not wired, as in anydbver; drop s3= and bucket=")
+		}
 		return installCNPG(ctx, kc, c, ns, ver)
 	case "crunchy-postgres-operator":
-		return installCrunchy(ctx, kc, c, ns, ver)
+		return installCrunchy(ctx, kc, c, ns, ver, t)
+	}
+	if c.Has("helm") {
+		return installHelm(ctx, kc, c, op, ns, ver, t)
 	}
 	bundle, err := fetch(ctx, raw(op.Repo, ver, "deploy/bundle.yaml"))
 	if err != nil {
@@ -193,6 +206,13 @@ func InstallOperator(ctx context.Context, kc string, c *plan.Component) error {
 		return fmt.Errorf("%s cr.yaml: %w", c.Keyword, err)
 	}
 	if err := editCR(ctx, op, ver, c, cr); err != nil {
+		return err
+	}
+	extra, err := applyBackups(c, cr, t)
+	if err != nil {
+		return err
+	}
+	if err := applyObjects(ctx, kc, ns, extra); err != nil {
 		return err
 	}
 	b, _ := json.Marshal(cr)
@@ -440,7 +460,12 @@ func Query(ctx context.Context, kc string, c *plan.Component) error {
 	var cmd []string
 	switch c.Keyword {
 	case "percona-postgresql-operator":
-		p, err := podBy(ctx, kc, ns, "postgres-operator.crunchydata.com/cluster="+name+",postgres-operator.crunchydata.com/role in (master,primary)")
+		sel := "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/role in (master,primary)"
+		if c.Has("standby") {
+			// A standby has no primary: any instance answers read-only.
+			sel = "postgres-operator.crunchydata.com/cluster=" + name + ",postgres-operator.crunchydata.com/data=postgres"
+		}
+		p, err := podBy(ctx, kc, ns, sel)
 		if err != nil {
 			return err
 		}
@@ -503,13 +528,34 @@ func lastLine(s string) string {
 }
 
 // InstallMinIO runs MinIO in the default namespace as service
-// minio-service, with anydbver's keys and bucket.
+// minio-service, with anydbver's keys and bucket. Unless certs=none it
+// serves TLS with a self-signed certificate on port 443 (and 9000), as
+// anydbver does, which pgBackRest needs.
 func InstallMinIO(ctx context.Context, kc string, c *plan.Component) error {
-	const (
-		access = "REPLACE-WITH-AWS-ACCESS-KEY"
-		secret = "REPLACE-WITH-AWS-SECRET-KEY"
-		bucket = "operator-testing"
-	)
+	tls := MinIOTLS(c)
+	args, probe, ports := `["server", "/data", "--address", ":9000", "--console-address", ":9090"]`, "HTTP",
+		"[{name: s3, port: 9000, targetPort: 9000}, {name: console, port: 9090, targetPort: 9090}]"
+	mounts, vols := "[{name: data, mountPath: /data}]", "[{name: data, emptyDir: {}}]"
+	if tls {
+		crt, key, err := minioCert()
+		if err != nil {
+			return err
+		}
+		sec := map[string]any{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "minio-service-tls", "namespace": "default"},
+			"stringData": map[string]any{"public.crt": crt, "private.key": key}}
+		b, _ := json.Marshal(sec)
+		// Keep the certificate of an earlier run: pods may trust it.
+		if _, err := Kubectl(ctx, kc, "-n", "default", "get", "secret", "minio-service-tls"); err != nil {
+			if _, err := KubectlIn(ctx, kc, string(b), "apply", "-f", "-"); err != nil {
+				return err
+			}
+		}
+		args = `["server", "/data", "--address", ":9000", "--console-address", ":9090", "--certs-dir", "/certs"]`
+		probe = "HTTPS"
+		ports = "[{name: https, port: 443, targetPort: 9000}, {name: s3, port: 9000, targetPort: 9000}, {name: console, port: 9090, targetPort: 9090}]"
+		mounts = "[{name: data, mountPath: /data}, {name: certs, mountPath: /certs, readOnly: true}]"
+		vols = "[{name: data, emptyDir: {}}, {name: certs, secret: {secretName: minio-service-tls}}]"
+	}
 	manifest := fmt.Sprintf(`apiVersion: v1
 kind: Secret
 metadata: {name: minio-secret, namespace: default}
@@ -517,7 +563,7 @@ stringData: {rootUser: %[1]s, rootPassword: %[2]s}
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: {name: minio, namespace: default, labels: {app: minio}}
+metadata: {name: minio, namespace: default, labels: {app: minio}, annotations: {dblaunch/tls: "%[3]t"}}
 spec:
   replicas: 1
   selector: {matchLabels: {app: minio}}
@@ -527,52 +573,42 @@ spec:
       containers:
       - name: minio
         image: docker.io/pgsty/minio:latest
-        args: ["server", "/data", "--address", ":9000", "--console-address", ":9090"]
+        args: %[4]s
         env:
         - {name: MINIO_ROOT_USER, valueFrom: {secretKeyRef: {name: minio-secret, key: rootUser}}}
         - {name: MINIO_ROOT_PASSWORD, valueFrom: {secretKeyRef: {name: minio-secret, key: rootPassword}}}
         ports: [{containerPort: 9000}, {containerPort: 9090}]
-        readinessProbe: {httpGet: {path: /minio/health/ready, port: 9000}, periodSeconds: 2}
-        volumeMounts: [{name: data, mountPath: /data}]
-      volumes: [{name: data, emptyDir: {}}]
+        readinessProbe: {httpGet: {path: /minio/health/ready, port: 9000, scheme: %[5]s}, periodSeconds: 2}
+        volumeMounts: %[7]s
+      volumes: %[8]s
 ---
 apiVersion: v1
 kind: Service
 metadata: {name: minio-service, namespace: default}
 spec:
   selector: {app: minio}
-  ports: [{name: s3, port: 9000, targetPort: 9000}, {name: console, port: 9090, targetPort: 9090}]
-`, access, secret)
+  ports: %[6]s
+`, MinIOAccess, MinIOSecret, tls, args, probe, ports, mounts, vols)
 	if _, err := KubectlIn(ctx, kc, manifest, "apply", "-f", "-"); err != nil {
 		return err
 	}
 	if _, err := Kubectl(ctx, kc, "-n", "default", "rollout", "status", "deployment/minio", "--timeout=300s"); err != nil {
 		return err
 	}
-	pod, err := podBy(ctx, kc, "default", "app=minio")
-	if err != nil {
-		return err
-	}
-	_, err = Kubectl(ctx, kc, "-n", "default", "exec", pod, "--", "sh", "-c",
-		"mc alias set local http://127.0.0.1:9000 \"$MINIO_ROOT_USER\" \"$MINIO_ROOT_PASSWORD\" >/dev/null && mc mb --ignore-existing local/"+bucket+" >/dev/null")
+	_, err := mc(ctx, kc, tls, "mb --ignore-existing local/"+MinIOBucket+" >/dev/null")
 	return err
 }
 
 // MinIOReady checks the bucket exists.
 func MinIOReady(ctx context.Context, kc string) error {
-	pod, err := podBy(ctx, kc, "default", "app=minio")
-	if err != nil {
-		return err
-	}
-	_, err = Kubectl(ctx, kc, "-n", "default", "exec", pod, "--", "sh", "-c",
-		"mc alias set local http://127.0.0.1:9000 \"$MINIO_ROOT_USER\" \"$MINIO_ROOT_PASSWORD\" >/dev/null && mc ls local/operator-testing >/dev/null")
+	_, err := mc(ctx, kc, minioTLSInPod(ctx, kc), "ls local/"+MinIOBucket+" >/dev/null")
 	return err
 }
 
 // installCrunchy installs Crunchy's PGO from its published Helm chart (an
 // OCI artifact, so no git checkout) and applies a PostgresCluster.
-func installCrunchy(ctx context.Context, kc string, c *plan.Component, ns, ver string) error {
-	for _, unsupported := range []string{"s3", "bucket", "sql"} {
+func installCrunchy(ctx context.Context, kc string, c *plan.Component, ns, ver string, t *S3Target) error {
+	for _, unsupported := range []string{"sql"} {
 		if c.Get(unsupported) != "" {
 			return fmt.Errorf("k8s-crunchy:%s= is not supported by this build yet", unsupported)
 		}
@@ -618,6 +654,15 @@ func installCrunchy(ctx context.Context, kc string, c *plan.Component, ns, ver s
 	}
 	if c.Has("expose") {
 		spec["service"] = map[string]any{"type": "NodePort"}
+	}
+	if t != nil {
+		sec, err := applyPGBackups(ClusterNameOf(c), path(spec, "backups", "pgbackrest"), t)
+		if err != nil {
+			return err
+		}
+		if err := applyObjects(ctx, kc, ns, []map[string]any{sec}); err != nil {
+			return err
+		}
 	}
 	cr := map[string]any{"apiVersion": "postgres-operator.crunchydata.com/v1beta1", "kind": "PostgresCluster",
 		"metadata": map[string]any{"name": ClusterNameOf(c)}, "spec": spec}
