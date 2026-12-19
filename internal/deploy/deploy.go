@@ -177,10 +177,17 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 }
 
 // Run deploys a plan.
+// BuildError is a deploy that cannot start: the topology asks for a
+// combination the recipes refuse. Nothing was created.
+type BuildError struct{ Err error }
+
+func (e *BuildError) Error() string { return e.Err.Error() }
+func (e *BuildError) Unwrap() error { return e.Err }
+
 func Run(ctx context.Context, p *plan.Plan, o Options) (*Result, error) {
 	g, err := Build(p, o)
 	if err != nil {
-		return nil, err
+		return nil, &BuildError{err}
 	}
 	var (
 		mu        sync.Mutex

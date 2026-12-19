@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -229,6 +230,11 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		}
 	}
 	if res == nil {
+		var be *deploy.BuildError
+		if errors.As(err, &be) {
+			// An unsupported combination, found before anything ran.
+			return exitf(plan.CodeUnknownOption, "Error: %v", err)
+		}
 		return exitf(plan.CodeError, "Error: %v", err)
 	}
 	if g.json {
