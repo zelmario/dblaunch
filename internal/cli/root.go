@@ -100,7 +100,7 @@ as anydbver's.`,
 	root.AddCommand(
 		deployCmd(g), planCmd(g), verifyCmd(g), destroyCmd(g), listCmd(g), execCmd(g), shellCmd(g),
 		namespaceCmd(g), containerCmd(g), updateCmd(g), versionsCmd(g), testCmd(g),
-		playbookCmd(g), everestCmd(g), chaosCmd(g),
+		playbookCmd(g), everestCmd(g), chaosCmd(g), mcpCmd(g),
 	)
 	return root
 }
