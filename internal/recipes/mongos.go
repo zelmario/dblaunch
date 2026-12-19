@@ -162,7 +162,8 @@ echo "mongos is not listening on 27017"; tail -20 $logdir/mongos.log; exit 1
 }
 
 // mongosVerify proves the router lists every shard and that a hashed
-// sharded collection takes writes through it.
+// sharded collection takes writes through it. Each router writes to its
+// own database, so several mongos nodes can verify at the same time.
 func mongosVerify(ctx context.Context, x *Ctx, node, user, pass string, shards []mongosSet) error {
 	var ids []string
 	for _, s := range shards {
@@ -172,15 +173,17 @@ func mongosVerify(ctx context.Context, x *Ctx, node, user, pass string, shards [
 const have = db.adminCommand({listShards: 1}).shards.map(s => s._id);
 const missing = want.filter(w => !have.includes(w));
 if (missing.length) throw new Error("shards missing: " + missing.join(","));
-const d = db.getSiblingDB("dblaunch_verify");
-sh.enableSharding("dblaunch_verify");
-sh.shardCollection("dblaunch_verify.c", {_id: "hashed"});
+const name = %q;
+const d = db.getSiblingDB(name);
+d.dropDatabase();
+sh.enableSharding(name);
+sh.shardCollection(name + ".c", {_id: "hashed"});
 const docs = []; for (let i = 0; i < 1000; i++) docs.push({_id: i});
 d.c.insertMany(docs);
 const n = d.c.countDocuments({});
 d.dropDatabase();
 if (n !== 1000) throw new Error("read " + n + " of 1000 documents through mongos");
-`, strings.Join(ids, ","))
+`, strings.Join(ids, ","), "dblaunch_verify_"+node)
 	_, err := x.Exec(ctx, node, mongosh(mongoURI(user, pass), js))
 	return err
 }
