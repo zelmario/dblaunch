@@ -232,6 +232,13 @@ func psql(sql string) string {
 
 func pgStreaming(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
 	maj := pgMajor(c)
+	if atLeast(maj, "9.6") {
+		// A rerun (playbook) leaves a replica that already streams as it is.
+		out, _ := x.Exec(ctx, replica, pgEnv(maj)+psql("SELECT status FROM pg_stat_wal_receiver"))
+		if strings.TrimSpace(out) == "streaming" {
+			return nil
+		}
+	}
 	slot := "slot_" + replica
 	// A physical slot keeps the WAL the replica needs. It reserves WAL at
 	// once: a slot that reserves only when pg_basebackup starts streaming
