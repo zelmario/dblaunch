@@ -37,15 +37,25 @@ func mongoImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 		// mongod starts once its node configuration is written.
 		"systemctl disable mongod.service 2>/dev/null || true",
 	}
-	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: r.Packages, Post: post}, nil
+	pkgs := r.Packages
+	if c.Get("kerberos-server") != "" {
+		// kinit, and the GSSAPI libraries mongod and mongosh load.
+		if o.Family == images.FamilyDebian {
+			pkgs = append(append([]string(nil), pkgs...), "krb5-user")
+		} else {
+			pkgs = append(append([]string(nil), pkgs...), "krb5-workstation")
+		}
+	}
+	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: pkgs, Post: post}, nil
 }
 
-// keyfiles holds one random keyfile per namespace and replica set, shared
-// by every member.
+// keyfiles holds one random keyfile per namespace. Every replica set of
+// a namespace shares it, so shards, config servers and mongos of a
+// sharded cluster authenticate to each other.
 var keyfiles sync.Map
 
 func mongoKeyfile(ns, rs string) string {
-	k := ns + "/" + rs
+	k := ns
 	if v, ok := keyfiles.Load(k); ok {
 		return v.(string)
 	}
@@ -89,14 +99,17 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	rs := c.Get("replica-set")
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
+	// On a mongos node, mongos takes port 27017 and mongod stays stopped.
+	mongos := isMongosNode(n)
+	start := c.Get("start-db") != "0" && !mongos
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, mongoConfigureScript(x, c, rs, user, pass))
+			_, err := x.Exec(ctx, n.Name, mongoConfigureScript(x, c, rs, user, pass, start))
 			return err
 		},
 	})
-	if c.Get("start-db") == "0" {
+	if !start {
 		return
 	}
 	src := c.Get("master")
@@ -144,7 +157,12 @@ func mongoComponent(n *plan.Node) *plan.Component {
 	return nil
 }
 
-func mongoConfigureScript(x *Ctx, c *plan.Component, rs, user, pass string) string {
+// isMongosNode reports whether a node runs mongos.
+func isMongosNode(n *plan.Node) bool {
+	return hasKeyword(n, "mongos-cfg") || hasKeyword(n, "mongos-shard")
+}
+
+func mongoConfigureScript(x *Ctx, c *plan.Component, rs, user, pass string, start bool) string {
 	uri := fmt.Sprintf("mongodb://%s:%s@127.0.0.1:27017/admin", urlEscape(user), urlEscape(pass))
 	var b strings.Builder
 	b.WriteString(`orig=/etc/mongod.conf.package
@@ -165,7 +183,7 @@ awk '/^processManagement:/{f=1;print;next} f&&/^[^ ]/{f=0} f' $orig >> /etc/mong
 	// root runs mongosh (and the legacy shell) as dba without a password.
 	fmt.Fprintf(&b, "printf 'db = connect(%%s);\\n' %s | tee /root/.mongoshrc.js > /root/.mongorc.js\n",
 		shellQuote(`"`+uri+`"`))
-	if c.Get("start-db") != "0" {
+	if start {
 		b.WriteString(`systemctl enable --now mongod >/dev/null 2>&1 || { systemctl status mongod --no-pager -l | tail -20; exit 1; }
 for i in $(seq 1 1200); do (exec 3<>/dev/tcp/127.0.0.1/27017) 2>/dev/null && exit 0; sleep 0.05; done
 echo "mongod is not listening on 27017"; tail -20 "$logpath"; exit 1
@@ -247,10 +265,14 @@ func urlEscape(s string) string {
 }
 
 func mongoChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
-	if c.Get("start-db") == "0" {
+	if c.Get("start-db") == "0" || isMongosNode(n) {
 		return nil
 	}
-	checks := []Check{{
+	var checks []Check
+	if c.Get("kerberos-server") != "" {
+		checks = append(checks, kerberosMongoCheck(x, n))
+	}
+	checks = append(checks, Check{
 		Name: "root runs mongosh as " + c.Get("user") + " without a password",
 		Run: func(ctx context.Context) error {
 			// Interactive mongosh reads .mongoshrc.js, as a user's shell does.
@@ -263,7 +285,7 @@ func mongoChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			}
 			return nil
 		},
-	}}
+	})
 	rs := c.Get("replica-set")
 	if rs == "" {
 		return checks
