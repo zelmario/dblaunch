@@ -142,7 +142,7 @@ fi
 
 // pgTDESetup returns the script that creates the extension, the key
 // provider and the keys on a primary, and turns on WAL encryption.
-func pgTDESetup(c *plan.Component) string {
+func pgTDESetup(c *plan.Component, restart string) string {
 	mode := pgTDE(c)
 	var b strings.Builder
 	b.WriteString(pgEnv(pgMajor(c)))
@@ -171,10 +171,10 @@ SELECT pg_tde_create_key_using_global_key_provider('%s', '%s') WHERE NOT EXISTS 
 SELECT pg_tde_set_server_key_using_global_key_provider('%s', '%s');
 ALTER SYSTEM SET pg_tde.wal_encrypt = on;
 DBLAUNCH_SQL
-systemctl restart "$SVC" || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
+%s
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
 fi
-`, tdeWALKey, tdeProvider, tdeWALKey, tdeWALKey, tdeProvider)
+`, tdeWALKey, tdeProvider, tdeWALKey, tdeWALKey, tdeProvider, restart)
 	}
 	return b.String()
 }
@@ -184,10 +184,17 @@ func pgTDESteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, after 
 	if pgTDE(c) == "" || c.Get("master") != "" {
 		return
 	}
+	restart := `systemctl restart "$SVC" || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }`
+	if p := patroniComponent(n); p != nil {
+		// Patroni owns the server: restart it through Patroni, and wait
+		// until it leads again.
+		restart = fmt.Sprintf(`runuser -u postgres -- patronictl -c /etc/patroni/patroni.yml restart %[1]s %[2]s --force >/dev/null
+for i in $(seq 1 600); do curl -sf -o /dev/null http://127.0.0.1:8008/primary && break; sleep 0.1; done`, shellQuote(p.Get("cluster")), n.Name)
+	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "tde"), Node: n.Name, Deps: []string{after}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			if _, err := x.Exec(ctx, n.Name, pgTDESetup(c)); err != nil {
+			if _, err := x.Exec(ctx, n.Name, pgTDESetup(c, restart)); err != nil {
 				return err
 			}
 			// The check table exists before any replica copies this node.

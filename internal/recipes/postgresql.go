@@ -62,9 +62,6 @@ func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, erro
 	if err := pgTDECheck(c); err != nil {
 		return images.Install{}, err
 	}
-	if pgTDE(c) != "" && hasKeyword(n, "patroni") {
-		return images.Install{}, fmt.Errorf("tde with patroni is not supported yet: Patroni owns the server configuration")
-	}
 	maj := pgMajor(c)
 	// The cluster is created in the image (Debian packages create it on
 	// install), so a deploy only configures and starts it.
@@ -100,6 +97,7 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	switch {
 	case hasKeyword(n, "patroni"):
 		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, "patroni", "start")})
+		pgTDESteps(g, x, n, c, StepID(n.Name, "patroni", "start"))
 	case startNow:
 		sqlLoadSteps(g, x, n, c, []string{configure})
 	default:

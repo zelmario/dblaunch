@@ -130,6 +130,12 @@ func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archiv
 	if atLeast(maj, "10") {
 		syncBackup = "    - no-sync\n"
 	}
+	if pgTDE(pg) != "" {
+		// pg_tde from the first start, and its own tools to clone and
+		// rewind encrypted members.
+		syncParams = "    shared_preload_libraries: pg_tde\n" + syncParams
+		syncBackup += "  bin_name:\n    pg_basebackup: pg_tde_basebackup\n    pg_rewind: pg_tde_rewind\n"
+	}
 	return strings.NewReplacer("DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup).Replace(fmt.Sprintf(`scope: %[1]s
 name: %[2]s
 restapi:
@@ -218,8 +224,12 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		}
 	}
 	if root != n.Name {
-		// Replicas clone the leader once it runs.
+		// Replicas clone the leader once it runs, and once its pg_tde keys
+		// exist when it encrypts.
 		deps = append(deps, StepID(root, c.Keyword, "start"))
+		if rpg := componentOf(x.Node(root), isPostgres); rpg != nil && pgTDE(rpg) != "" {
+			deps = append(deps, StepID(root, rpg.Keyword, "tde"))
+		}
 	} else if s := c.Get("standby"); s != "" {
 		// A standby cluster copies a running primary cluster.
 		if sc := patroniComponent(x.Node(s)); sc != nil {
@@ -242,6 +252,11 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 				slot := strings.NewReplacer("-", "_", ".", "_").Replace(n.Name)
 				if _, err := x.Exec(ctx, root, pgEnv(pgMajor(pg))+psql(fmt.Sprintf(
 					"SELECT 1 FROM pg_create_physical_replication_slot('%s', true) WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s');", slot, slot))); err != nil {
+					return err
+				}
+			}
+			if root != n.Name && pgTDE(pg) != "" {
+				if err := pgTDECopyKeys(ctx, x, root, n.Name, pg); err != nil {
 					return err
 				}
 			}

@@ -50,3 +50,12 @@ func TestMergeMongoYAML(t *testing.T) {
 		t.Error("bad YAML accepted")
 	}
 }
+
+func TestPgTDESetupRestart(t *testing.T) {
+	c := &plan.Component{Keyword: "percona-postgresql", Spec: "17", Options: map[string]string{"tde": "", "tde-wal": "true"}}
+	s := pgTDESetup(c, "RESTART-HERE")
+	sqlEnd := strings.LastIndex(s, "DBLAUNCH_SQL\n")
+	if i := strings.Index(s, "RESTART-HERE"); i < sqlEnd {
+		t.Errorf("the restart runs inside the SQL:\n%s", s)
+	}
+}
