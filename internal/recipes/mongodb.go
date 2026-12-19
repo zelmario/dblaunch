@@ -131,9 +131,15 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no MongoDB server to join", src) }})
 		return
 	}
+	joinDeps := []string{ready, StepID(src, srcComp.Keyword, "initiate")}
+	if hasKeyword(x.Node(src), "ldap-master") && srcComp.Get("start-db") != "0" {
+		// The source restarts mongod for LDAP: while it is the only
+		// member, so it stays primary and rs.add does not race it.
+		joinDeps = append(joinDeps, StepID(src, "ldap-master", "mongodb"))
+	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Timeout: 3 * time.Minute,
-		Deps: []string{ready, StepID(src, srcComp.Keyword, "initiate")},
+		Deps: joinDeps,
 		Run: func(ctx context.Context) error {
 			if _, err := x.Exec(ctx, src, mongoAddScript(n.Name, user, pass)); err != nil {
 				return err

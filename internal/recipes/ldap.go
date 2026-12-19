@@ -256,10 +256,16 @@ for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?dir
 `, srv, ldapBase)
 			if primary {
 				user, pass := mongo.Get("user"), mongo.Get("password")
+				uri := mongoURI(user, pass)
+				if rs := mongo.Get("replica-set"); rs != "" {
+					// The restart above steps this primary down: write
+					// through the replica set, to whichever member leads.
+					uri = fmt.Sprintf("mongodb://%s:%s@%s:27017/admin?authSource=admin&replicaSet=%s", urlEscape(user), urlEscape(pass), n.Name, rs)
+				}
 				js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
 const ext = db.getSiblingDB("$external");
 if (!ext.getUser("perconaro")) ext.createUser({user: "perconaro", roles: [{role: "read", db: "percona"}]});`
-				script += mongosh(mongoURI(user, pass), js)
+				script += mongosh(uri, js)
 			}
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
