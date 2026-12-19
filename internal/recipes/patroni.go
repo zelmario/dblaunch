@@ -59,7 +59,7 @@ func patroniImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install,
 		pkgs = []string{"percona-patroni", "etcd-server", "etcd-client"}
 	}
 	return images.Install{Repo: repo, Packages: pkgs,
-		Post: []string{"systemctl disable etcd patroni 2>/dev/null || true"}}, nil
+		Post: []string{disableUnits("etcd", "patroni")}}, nil
 }
 
 // patroniCluster returns the root node of a node's Patroni cluster and

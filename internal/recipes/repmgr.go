@@ -31,7 +31,7 @@ func repmgrImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, 
 		pkg = "postgresql-" + maj + "-repmgr"
 	}
 	return images.Install{Repo: pg.Release.Repo, Packages: []string{pkg, "sudo"},
-		Post: []string{"systemctl disable repmgr-" + maj + " repmgrd 2>/dev/null || true"}}, nil
+		Post: []string{disableUnits("repmgr-"+maj, "repmgrd")}}, nil
 }
 
 func repmgrConfScript(n *plan.Node, pg *plan.Component) string {

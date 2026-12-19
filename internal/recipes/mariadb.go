@@ -35,7 +35,7 @@ func mariadbImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install,
 		"if [ ! -d /var/lib/mysql/mysql ]; then " +
 			"if command -v mariadb-install-db >/dev/null; then i=mariadb-install-db; else i=mysql_install_db; fi; " +
 			"$i --user=mysql --datadir=/var/lib/mysql --skip-test-db >/dev/null 2>&1 || $i --user=mysql --datadir=/var/lib/mysql >/dev/null; fi",
-		"systemctl disable mariadb.service mysql.service mysqld.service 2>/dev/null || true",
+		disableUnits("mariadb.service", "mysql.service", "mysqld.service"),
 	}
 	return images.Install{Repo: r.Repo, Packages: pkgs, Post: post}, nil
 }

@@ -30,7 +30,7 @@ func kerberosImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install
 		return images.Install{}, fmt.Errorf("kerberos (Samba AD) needs a Debian or Ubuntu node: add os:jammy to %s", n.Name)
 	}
 	return images.Install{Packages: []string{"samba", "winbind", "krb5-user", "ldap-utils", "bind9-dnsutils"},
-		Post: []string{"systemctl disable smbd nmbd winbind samba-ad-dc 2>/dev/null || true"}}, nil
+		Post: []string{disableUnits("smbd", "nmbd", "winbind", "samba-ad-dc")}}, nil
 }
 
 func kerberosSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {

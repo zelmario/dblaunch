@@ -67,7 +67,7 @@ func pgImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, erro
 		"else BIN=/usr/lib/postgresql/$MAJ/bin; DATA=/var/lib/postgresql/$MAJ/main; SVC=postgresql@$MAJ-main; fi; ", maj)
 	post := []string{
 		initdb + `if [ ! -f "$DATA/PG_VERSION" ]; then su - postgres -c "$BIN/initdb -D $DATA" >/dev/null; fi; ` +
-			`systemctl disable "$SVC" postgresql 2>/dev/null || true`,
+			disableUnits(`"$SVC"`, "postgresql"),
 	}
 	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: withKerberosClient(c, o, r.Packages), Post: post}, nil
 }

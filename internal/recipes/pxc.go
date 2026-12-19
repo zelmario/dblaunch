@@ -49,7 +49,7 @@ func pxcImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, err
 	post := []string{
 		"if [ ! -d /var/lib/mysql/mysql ]; then mysqld --initialize-insecure --user=mysql --datadir=/var/lib/mysql --wsrep-provider=none; fi && " +
 			"rm -f /var/lib/mysql/auto.cnf",
-		"systemctl disable mysql.service mysqld.service 2>/dev/null || true",
+		disableUnits("mysql.service", "mysqld.service"),
 	}
 	if atLeast(r.Version, "8.0") {
 		post = append(post, pxcBakeState)

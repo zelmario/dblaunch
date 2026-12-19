@@ -43,6 +43,13 @@ func (x *Ctx) Shared(key string, gen func() string) string {
 	return v
 }
 
+// disableUnits disables systemd units one by one. systemd 255 (Ubuntu
+// 24.04) does nothing at all when one unit of a list does not exist, which
+// left mysql.service enabled to start at boot with the package settings.
+func disableUnits(units ...string) string {
+	return "for u in " + strings.Join(units, " ") + "; do systemctl disable \"$u\" >/dev/null 2>&1 || true; done"
+}
+
 // newUUID returns a random version 4 UUID.
 func newUUID() string {
 	b := make([]byte, 16)

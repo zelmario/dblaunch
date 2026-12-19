@@ -38,7 +38,7 @@ func ldapServerImage(n *plan.Node, c *plan.Component, o images.OS) (images.Insta
 		// EL8 has no OpenLDAP server; Symas publishes one.
 		return images.Install{Repo: catalogRepo("rpm", "symas-sofl", "https://repo.symas.com/repo/rpm/SOFL/rhel8/", "https://repo.symas.com/repo/gpg/RPM-GPG-KEY-symas-com-signing-key"),
 			Packages: []string{"symas-openldap-clients", "symas-openldap-servers"},
-			Post:     []string{"systemctl disable slapd symas-openldap-servers 2>/dev/null || true"}}, nil
+			Post:     []string{disableUnits("slapd", "symas-openldap-servers")}}, nil
 	case o.Family == images.FamilyEL && o.Name != "el7":
 		return images.Install{Packages: []string{"openldap-servers", "openldap-clients"}, EPEL: true,
 			Post: []string{"systemctl disable slapd 2>/dev/null || true"}}, nil

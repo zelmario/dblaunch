@@ -43,7 +43,7 @@ func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 		"mysqld --initialize-insecure --user=mysql --datadir=/var/lib/mysql; fi && " +
 		"rm -f /var/lib/mysql/auto.cnf",
 		// The server starts only once its node configuration is written.
-		"systemctl disable mysqld.service mysql.service 2>/dev/null || true"}
+		disableUnits("mysqld.service", "mysql.service")}
 	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: pkgs, Post: post}, nil
 }
 
