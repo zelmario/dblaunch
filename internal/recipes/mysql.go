@@ -185,6 +185,9 @@ SET sql_log_bin=0;
 
 func mysqlReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
 	v := mysqlVersion(c)
+	if replicating(ctx, x, replica, replicaStatus(v)) {
+		return nil // a rerun (playbook) of a replica that already works
+	}
 	var sql string
 	switch {
 	case c.Has("nogtid"):
@@ -245,6 +248,16 @@ func changeSource(v, src, user, pass, position string) string {
 		}
 	}
 	return s + ";"
+}
+
+// replicating tells whether a replica's IO and SQL threads both run.
+func replicating(ctx context.Context, x *Ctx, replica, status string) bool {
+	out, err := x.Exec(ctx, replica, status+" 2>/dev/null || true")
+	if err != nil {
+		return false
+	}
+	io, sqlRun, _ := parseReplicaStatus(out)
+	return io == "Yes" && sqlRun == "Yes"
 }
 
 func replicaStatus(v string) string {

@@ -181,6 +181,9 @@ fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalct
 }
 
 func mariadbReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
+	if replicating(ctx, x, replica, `mysql --vertical -e "SHOW SLAVE STATUS"`) {
+		return nil // a rerun (playbook) of a replica that already works
+	}
 	pos := "MASTER_USE_GTID=slave_pos"
 	if c.Has("nogtid") {
 		out, err := x.Exec(ctx, src, `mysql -N -e "SHOW MASTER STATUS"`)
