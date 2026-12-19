@@ -81,7 +81,7 @@ MySQL images run their entrypoint's initialization (about 30 s) on every start. 
 
 ## Corpus run, warm images (2026-12-19)
 
-`tools/corpus/run.sh` deploys each entry of `tools/corpus/corpus.txt`, runs `verify`, then destroys it. This run used the binary at commit `9c82583` on the test box, with every image already built. Verify time includes the proofs that take real work: backups to MinIO, NFS or barman, sysbench runs, PBM backups.
+`tools/corpus/run.sh` deploys each entry of the corpus (then `tools/corpus/corpus.txt`, now `internal/corpus/corpus.txt`), runs `verify`, then destroys it. This run used the binary at commit `9c82583` on the test box, with every image already built. Verify time includes the proofs that take real work: backups to MinIO, NFS or barman, sysbench runs, PBM backups.
 
 | Name | Deploy | Verify | Result |
 |---|---|---|---|

@@ -24,9 +24,13 @@ type Spec struct {
 	CPUs     string
 	// Systemd runs the image's init as PID 1 with what systemd needs.
 	Systemd bool
-	Env     []string
-	Args    []string // extra docker run arguments, before the image
-	Cmd     []string
+	// Unprivileged drops --privileged from a systemd node (anydbver's
+	// --privileged=false). systemd still boots, with a private, writable
+	// cgroup (Docker 25 or later).
+	Unprivileged bool
+	Env          []string
+	Args         []string // extra docker run arguments, before the image
+	Cmd          []string
 }
 
 // EnsureNetwork creates the namespace network when it does not exist.
@@ -61,7 +65,12 @@ func Create(ctx context.Context, sp Spec) error {
 		args = append(args, "--label", k+"="+labels[k])
 	}
 	if sp.Systemd {
-		args = append(args, "--privileged", "--cgroupns=private",
+		if sp.Unprivileged {
+			args = append(args, "--security-opt", "writable-cgroups=true")
+		} else {
+			args = append(args, "--privileged")
+		}
+		args = append(args, "--cgroupns=private",
 			"--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec,mode=1777")
 	}
 	if sp.Memory != "" {
@@ -122,7 +131,12 @@ echo "state: $s"; exit 1`
 		if err == nil {
 			return nil
 		}
-		// docker exec can fail for a moment while the container starts.
+		// docker exec can fail for a moment while the container starts,
+		// but a container that stopped will not come back.
+		if st, _ := docker.Run(ctx, "inspect", "-f", "{{.State.Status}} {{.State.ExitCode}}", container); strings.HasPrefix(st, "exited") || strings.HasPrefix(st, "dead") {
+			logs, _ := docker.Run(context.Background(), "logs", "--tail", "5", container)
+			return fmt.Errorf("the container stopped while systemd booted (%s): %s", strings.TrimSpace(st), strings.TrimSpace(logs))
+		}
 		if ctx.Err() != nil {
 			return fmt.Errorf("systemd did not finish booting: %s", strings.TrimSpace(out))
 		}

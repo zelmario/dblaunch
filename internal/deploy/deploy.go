@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/docker"
@@ -29,7 +30,12 @@ type Options struct {
 	// --keep): they are not created or configured again, but other nodes
 	// can depend on them.
 	Existing []string
-	Events   func(engine.Event)
+	// Reconfigure runs the configuration steps again on the nodes that
+	// exist (playbook): no image builds, no new containers. Image and k8s
+	// nodes count as existing. A failed step does not stop the others; it
+	// is listed in Result.Tolerated, and verify judges the namespace.
+	Reconfigure bool
+	Events      func(engine.Event)
 	// DefaultTag returns the image tag of an unpinned keyword (--fast).
 	DefaultTag func(keyword string) string
 }
@@ -39,6 +45,9 @@ type Result struct {
 	Namespace string          `json:"namespace"`
 	Duration  time.Duration   `json:"duration_ns"`
 	Steps     []engine.Result `json:"steps"`
+	// Tolerated are the steps that failed during a reconfigure and were let
+	// through: wiring that was already in place often refuses to run twice.
+	Tolerated []engine.Result `json:"tolerated,omitempty"`
 }
 
 // Build returns the step graph of a plan without running it.
@@ -47,7 +56,7 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	x := &recipes.Ctx{Plan: p, Scope: o.Scope}
 	recipes.UsePlan(p)
 	var prep []string
-	if !o.Keep {
+	if !o.Keep && !o.Reconfigure {
 		g.Add(engine.Step{ID: "namespace/clean", Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error { return docker.Destroy(ctx, o.Scope) }})
 		prep = []string{"namespace/clean"}
@@ -60,7 +69,7 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		existing[name] = true
 	}
 	for _, n := range p.Nodes {
-		if existing[n.Name] {
+		if existing[n.Name] || (o.Reconfigure && n.Provider != plan.ProviderOS) {
 			// Steps other nodes may depend on, already done.
 			done := func(context.Context) error { return nil }
 			g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Run: done})
@@ -85,6 +94,19 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		}
 		if n.Provider != plan.ProviderOS {
 			return nil, fmt.Errorf("%s: %s nodes are not supported by this build yet", n.Name, n.Provider)
+		}
+		n := n
+		if o.Reconfigure {
+			g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{"namespace/network"},
+				Run: func(ctx context.Context) error {
+					return node.WaitBoot(ctx, o.Scope.Container(n.Name), 2*time.Minute)
+				}})
+			for _, c := range n.Components {
+				if r, _ := recipes.Lookup(c.Keyword); r.Steps != nil {
+					r.Steps(g, x, n, c)
+				}
+			}
+			continue
 		}
 		osd, ok := images.LookupOS(n.OS)
 		if !ok {
@@ -122,7 +144,6 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 					Run: func(ctx context.Context) error { return images.Build(ctx, tag, df, nil) }})
 			}
 		}
-		n := n
 		create := n.Name + "/create"
 		g.Add(engine.Step{ID: create, Node: n.Name, Deps: []string{imgStep, "namespace/network"}, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error {
@@ -154,9 +175,28 @@ func Run(ctx context.Context, p *plan.Plan, o Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	var (
+		mu        sync.Mutex
+		tolerated []engine.Result
+	)
+	if o.Reconfigure {
+		g.Each(func(st *engine.Step) {
+			run, id, nodeName := st.Run, st.ID, st.Node
+			st.Run = func(ctx context.Context) error {
+				t := time.Now()
+				if err := run(ctx); err != nil {
+					mu.Lock()
+					tolerated = append(tolerated, engine.Result{Step: id, Node: nodeName, Status: engine.Failed,
+						Duration: time.Since(t), Error: err.Error()})
+					mu.Unlock()
+				}
+				return nil
+			}
+		})
+	}
 	t0 := time.Now()
 	steps, err := g.Run(ctx, o.Parallel, o.Events)
-	return &Result{Namespace: p.Namespace, Duration: time.Since(t0), Steps: steps}, err
+	return &Result{Namespace: p.Namespace, Duration: time.Since(t0), Steps: steps, Tolerated: tolerated}, err
 }
 
 // Summary returns the slowest steps, for timing reports.

@@ -36,3 +36,16 @@ func TestChaosArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseNodeMap(t *testing.T) {
+	m, err := parseNodeMap("node0=el9, node2=jammy,default=el8")
+	if err != nil || m["node0"] != "el8" || m["node2"] != "jammy" || len(m) != 2 {
+		t.Fatalf("got %v %v", m, err)
+	}
+	if m, _ := parseNodeMap("el9"); m["node0"] != "el9" {
+		t.Fatalf("bare value: %v", m)
+	}
+	if _, err := parseNodeMap("db1=el9"); err == nil {
+		t.Fatal("db1 accepted")
+	}
+}

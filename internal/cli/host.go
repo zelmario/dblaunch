@@ -64,7 +64,8 @@ func listCmd(g *globals) *cobra.Command {
 }
 
 func destroyCmd(g *globals) *cobra.Command {
-	var removeCache bool
+	var removeCache, dryRun bool
+	var cachePrefix string
 	c := &cobra.Command{
 		Use:   "destroy [namespace]",
 		Short: "Remove every node and the network of a namespace",
@@ -84,12 +85,15 @@ func destroyCmd(g *globals) *cobra.Command {
 			}
 			_ = state.Remove(dataDir(), s)
 			if removeCache {
-				return notYet("destroy --remove-cache")
+				return removeCaches(g, dryRun, cachePrefix)
 			}
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&removeCache, "remove-cache", false, "also remove cached node images")
+	c.Flags().BoolVar(&removeCache, "remove-cache", false, "also remove dbLaunch's images and download caches")
+	c.Flags().BoolVar(&dryRun, "dry-run", false, "with --remove-cache, only print what would be removed")
+	c.Flags().StringVar(&cachePrefix, "cache-prefix", "dblaunch/", "image repositories --remove-cache removes")
+	_ = c.Flags().MarkHidden("cache-prefix")
 	return c
 }
 
@@ -137,14 +141,7 @@ func execCmd(g *globals) *cobra.Command {
 
 func namespaceCmd(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "namespace", Short: "Manage namespaces"}
-	var osName string
-	create := &cobra.Command{
-		Use:   "create [namespace]",
-		Short: "Create an empty namespace",
-		Args:  cobra.MaximumNArgs(1),
-		RunE:  func(cmd *cobra.Command, args []string) error { return notYet("namespace create") },
-	}
-	create.Flags().StringVar(&osName, "os", "el8", "OS of the first node")
+	create := namespaceCreateCmd(g)
 	list := &cobra.Command{
 		Use:   "list",
 		Short: "List namespaces",
@@ -202,32 +199,11 @@ func namespaceCmd(g *globals) *cobra.Command {
 func containerCmd(g *globals) *cobra.Command {
 	c := &cobra.Command{Use: "container", Short: "Manage node containers"}
 	c.AddCommand(
-		&cobra.Command{Use: "create", Short: "Create empty nodes",
-			RunE: func(cmd *cobra.Command, args []string) error { return notYet("container create") }},
+		containerCreateCmd(g),
 		&cobra.Command{Use: "list", Short: "List the nodes of the namespace", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, args []string) error { return listContainers(g, false) }},
 	)
 	return c
-}
-
-func shellCmd(g *globals) *cobra.Command {
-	return &cobra.Command{Use: "shell", Short: "Open a tools shell with kubectl and helm for the namespace",
-		RunE: func(cmd *cobra.Command, args []string) error { return notYet("shell") }}
-}
-
-func testCmd(g *globals) *cobra.Command {
-	var skipOS, registryCache string
-	c := &cobra.Command{Use: "test <name|all|list>", Short: "Run the built-in deploy tests",
-		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error { return notYet("test") }}
-	c.Flags().StringVar(&skipOS, "skip-os", "", "comma separated OS names to skip")
-	c.Flags().StringVar(&registryCache, "registry-cache", "", "registry mirror for k3d tests")
-	return c
-}
-
-func playbookCmd(g *globals) *cobra.Command {
-	return &cobra.Command{Use: "playbook", Short: "Run the configuration of the namespace again",
-		RunE: func(cmd *cobra.Command, args []string) error { return notYet("playbook") }}
 }
 
 func everestCmd(g *globals) *cobra.Command {

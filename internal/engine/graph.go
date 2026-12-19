@@ -87,6 +87,14 @@ func (g *Graph) Add(s Step) {
 	g.order = append(g.order, s.ID)
 }
 
+// Each calls fn on every step, in the order they were added, so a caller
+// can change them (wrap Run) before the graph runs.
+func (g *Graph) Each(fn func(*Step)) {
+	for _, id := range g.order {
+		fn(g.steps[id])
+	}
+}
+
 // Has reports whether a step exists.
 func (g *Graph) Has(id string) bool { _, ok := g.steps[id]; return ok }
 

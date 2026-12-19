@@ -8,7 +8,7 @@ set -u
 BIN=dblaunch; NS=corpus
 while getopts b:n: o; do case $o in b) BIN=$OPTARG ;; n) NS=$OPTARG ;; *) exit 2 ;; esac; done
 shift $((OPTIND - 1)); FILTER=${1:-}
-CORPUS=$(dirname "$0")/corpus.txt
+CORPUS=$(dirname "$0")/../../internal/corpus/corpus.txt
 LOGS=${TMPDIR:-/tmp}/dblaunch-corpus-$NS; mkdir -p "$LOGS"
 fail=0
 echo "| Name | Deploy | Verify | Result |"

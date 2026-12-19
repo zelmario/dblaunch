@@ -65,11 +65,15 @@ $ claude mcp add dblaunch -- /path/to/dblaunch mcp
 
 ## Tests
 
-`go test ./...` runs the unit tests. `tools/corpus/run.sh` deploys every entry of `tools/corpus/corpus.txt`, runs `verify`, destroys it, and prints a timing table:
+`go test ./...` runs the unit tests. `dblaunch test` runs the built-in deploy tests in `internal/corpus/corpus.txt`: each entry is deployed, verified and destroyed, with one line per test:
 
 ```
-$ tools/corpus/run.sh -b ./dblaunch -n corpus pxc
+$ dblaunch -n corpus test list
+$ dblaunch -n corpus test pxc
+$ dblaunch -n corpus test all --skip-os el7
 ```
+
+`tools/corpus/run.sh` runs the same entries and prints a Markdown timing table for `docs/TIMINGS.md`.
 
 ## Documentation
 

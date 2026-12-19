@@ -19,6 +19,13 @@ Every anydbver command, subcommand, positional argument and flag (long and short
 
 dbLaunch may add commands and flags (`plan`, `verify`, `--fast`, `--json` everywhere, `mcp`). It never changes the meaning of an existing one.
 
+Where anydbver's behaviour is a bug (`docs/ANYDBVER_ISSUES.md` section 7), dbLaunch keeps the syntax and fixes the behaviour:
+
+- `test` runs in the namespace given with `-n`, uses the running binary, adds `--registry-cache` to every `k3d` token, and exits 4 when a test fails. The tests are dbLaunch's own corpus, `internal/corpus/corpus.txt`, each proven by `verify`.
+- `playbook` reruns the configuration steps of the recorded deploy on the existing OS nodes, then runs `verify`, which sets the exit code.
+- `namespace create` and `container create` make bare OS nodes with systemd; `--privileged=false` gives an unprivileged node with a writable private cgroup (Docker 25 or later).
+- `destroy --remove-cache` removes the `dblaunch/*` images no container uses, the k3d registry mirror volumes and the chart and manifest caches. dbLaunch adds `--dry-run` to print the list first.
+
 ### 1.2 The deploy DSL
 
 The deploy language is the one users already type. All of these keep their meaning **[01 #8-22]**:

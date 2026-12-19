@@ -138,8 +138,3 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintln(stderr, "Error:", err)
 	return plan.CodeError
 }
-
-// notYet marks commands whose engine lands in a later phase.
-func notYet(what string) error {
-	return exitf(plan.CodeError, "%s is not available yet in this dblaunch build", what)
-}
