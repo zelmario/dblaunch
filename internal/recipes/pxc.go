@@ -329,6 +329,13 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 	b.WriteString(`for i in $(seq 1 1200); do mysqladmin --no-defaults -uroot ping >/dev/null 2>&1 && break; mysqladmin ping >/dev/null 2>&1 && break; sleep 0.1; done
 `)
 	if bootstrap {
+		// mysqld answers ping before wsrep is ready, and SQL then fails
+		// with ERROR 1047 (seen when the image already holds a state).
+		b.WriteString(`for i in $(seq 1 600); do
+  s=$( (mysql --no-defaults -uroot -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null || mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null) | awk '{print $2}')
+  [ "$s" = ON ] && break; sleep 0.1
+done
+`)
 		b.WriteString("if [ ! -f /root/.my.cnf ]; then\nmysql --no-defaults -uroot <<'DBLAUNCH_SQL'\n")
 		fmt.Fprintf(&b, "ALTER USER 'root'@'localhost' IDENTIFIED BY %s;\n", sqlString(pass))
 		fmt.Fprintf(&b, "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY %s;\n", sqlString(pass))
@@ -365,6 +372,11 @@ func pxcVerify(ctx context.Context, x *Ctx, node, root string, members []string)
 		// SHOW GLOBAL STATUS works on MySQL, PXC and MariaDB alike.
 		out, err := x.Exec(ctx, node, `mysql -N -e "SHOW GLOBAL STATUS WHERE Variable_name IN ('wsrep_local_state_comment','wsrep_cluster_size')"`)
 		if err != nil {
+			if strings.Contains(err.Error(), "ERROR 1045") {
+				// A joiner that took IST answers before it applies the
+				// root password set on the bootstrap node.
+				return false, "root's password has not reached " + node + " yet", nil
+			}
 			return false, "", err
 		}
 		st := map[string]string{}
