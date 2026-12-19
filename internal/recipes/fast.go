@@ -189,7 +189,7 @@ func mysqlFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []str
 	v := c.Spec
 	cmd = []string{
 		"--datadir=" + mysqlDataDir,
-		fmt.Sprintf("--server-id=%d", n.Index+1), "--report-host=" + n.Name, "--log-bin=mysqld-bin",
+		"--server-id=" + mysqlServerID(n, c), "--report-host=" + n.Name, "--log-bin=mysqld-bin",
 		"--innodb-buffer-pool-size=512M", "--loose-percona-telemetry-disable=1",
 	}
 	if c.Has("nogtid") {
@@ -209,6 +209,14 @@ func mysqlFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []str
 		}
 	}
 	return env, nil, cmd
+}
+
+// mysqlServerID is server-id= when given, else the node number plus one.
+func mysqlServerID(n *plan.Node, c *plan.Component) string {
+	if id := c.Get("server-id"); id != "" {
+		return id
+	}
+	return fmt.Sprint(n.Index + 1)
 }
 
 func mysqlFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -276,7 +284,7 @@ func mariadbFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []s
 	env = []string{"MARIADB_ROOT_PASSWORD=" + c.Get("password"), "MARIADB_ROOT_HOST=%"}
 	cmd = []string{
 		"--datadir=" + mysqlDataDir,
-		fmt.Sprintf("--server-id=%d", n.Index+1), "--report-host=" + n.Name, "--log-bin=mysqld-bin",
+		"--server-id=" + mysqlServerID(n, c), "--report-host=" + n.Name, "--log-bin=mysqld-bin",
 		"--log-slave-updates=ON", "--binlog-format=ROW", "--innodb-buffer-pool-size=512M",
 	}
 	return env, nil, cmd

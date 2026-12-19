@@ -152,7 +152,7 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 					_, _ = docker.Run(ctx, "rm", "-f", "-v", o.Scope.Container(n.Name))
 				}
 				sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: tag, Provider: n.Provider, OS: n.OS,
-					Memory: o.Memory, CPUs: o.CPUs, Systemd: true, Args: recipes.NodeArgs(x, n)}
+					Memory: o.Memory, CPUs: o.CPUs, Systemd: true, Args: append(recipes.NodeArgs(x, n), exposeArgs(n.Expose)...)}
 				return node.Create(ctx, sp)
 			}})
 		g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{create},
@@ -264,6 +264,9 @@ func addImageNode(g *engine.Graph, x *recipes.Ctx, n *plan.Node, o Options) erro
 			env, args, cmd := fr.Run(x, n, comp)
 			sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: runRef, Provider: n.Provider,
 				Memory: o.Memory, CPUs: o.CPUs, Env: env, Args: args, Cmd: cmd}
+			if err := applyImageOptions(&sp, comp); err != nil {
+				return err
+			}
 			return node.Create(ctx, sp)
 		}})
 	g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{create},

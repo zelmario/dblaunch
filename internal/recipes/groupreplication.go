@@ -178,7 +178,11 @@ func grSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 
 // grAdopt makes the group an InnoDB Cluster when MySQL Shell is there.
 func grAdopt(ctx context.Context, x *Ctx, root string, c *plan.Component) error {
-	js := fmt.Sprintf(`try { dba.getCluster(); } catch (e) { dba.createCluster(%q, {adoptFromGR: true}); }`, c.Get("cluster"))
+	name := c.Get("cluster")
+	if cn := c.Get("cluster-name"); cn != "" {
+		name = cn // the option vendor image nodes use, as in anydbver
+	}
+	js := fmt.Sprintf(`try { dba.getCluster(); } catch (e) { dba.createCluster(%q, {adoptFromGR: true}); }`, name)
 	script := fmt.Sprintf(`command -v mysqlsh >/dev/null || exit 0
 export LC_ALL=C
 mysqlsh --no-wizard --js --uri %s --password=%s -e %s >/tmp/dblaunch-innodb-cluster.log 2>&1 || { tail -15 /tmp/dblaunch-innodb-cluster.log; exit 1; }
