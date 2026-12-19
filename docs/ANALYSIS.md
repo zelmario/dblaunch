@@ -182,6 +182,9 @@ Decided on 2026-12-18, all as recommended:
 | D12 | OS nodes keep sshd running, with a per-namespace key. |
 | D13 | Prebuilt images in a registry come later, after Phase 3. |
 | D14 | `ANYDBVER_*` variables are ignored. dbLaunch's own switches are named `DBLAUNCH_*`. |
+| D15 | el7 nodes run [docker-systemctl-replacement](https://github.com/gdraheim/docker-systemctl-replacement) by Guido Draheim (EUPL-1.2, pinned by tag and checksum) as PID 1. CentOS 7 ships systemd 219, which cannot boot on a cgroup v2 host, and cgroup v2 is the default on every current Linux distribution and on Docker Desktop. The replacement reads the normal unit files, so `yum` installs and `systemctl` commands work as on other nodes. This is the only exception to the real-systemd rule. |
+| D16 | Unpinned versions keep the meaning users know: PXC 9.7 is treated as preview and MySQL 26.x as GA, even where a vendor repository labels a series differently (`internal/catalog/series.json`). |
+| D17 | The catalogue keeps every release a vendor repository publishes for a supported OS, even where anydbver offered none (for example ClickHouse on el7). |
 
 ## 8. Risks
 

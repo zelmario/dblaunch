@@ -14,7 +14,7 @@ func TestBaseDockerfiles(t *testing.T) {
 	for _, n := range OSNames() {
 		o, _ := LookupOS(n)
 		df := BaseDockerfile(o)
-		if !strings.Contains(df, "FROM "+o.From) || !strings.Contains(df, "/sbin/init") {
+		if !strings.Contains(df, "FROM "+o.From) || !(strings.Contains(df, "/sbin/init") || o.SystemdReplacement && strings.Contains(df, "systemctl init")) {
 			t.Errorf("%s: bad Dockerfile:\n%s", n, df)
 		}
 	}

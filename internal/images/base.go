@@ -36,7 +36,19 @@ type OS struct {
 	Setup string
 	// Packages installed in the base layer.
 	Packages []string
+	// SystemdReplacement runs docker-systemctl-replacement as PID 1 instead
+	// of systemd. Only for OSes whose systemd cannot boot on a cgroup v2
+	// host (CentOS 7 ships systemd 219).
+	SystemdReplacement bool
 }
+
+// docker-systemctl-replacement by Guido Draheim (EUPL-1.2), pinned by
+// tag and checksum. It reads the normal unit files, so packages and
+// systemctl commands work as on any other node.
+const (
+	systemctlReplacementURL    = "https://raw.githubusercontent.com/gdraheim/docker-systemctl-replacement/v1.7.1097/files/docker/systemctl3.py"
+	systemctlReplacementSHA256 = "5f5a47f321c7a8881dfd01f774106dc4012d664bee238eada86a7112674fea93"
+)
 
 var elPackages = []string{
 	"systemd", "openssh-server", "openssh-clients", "sudo", "iproute", "procps-ng",
@@ -54,7 +66,7 @@ var oses = map[string]OS{
 	"el7": {Name: "el7", Family: FamilyEL, From: "centos:7",
 		// CentOS 7 is EOL: its mirrors moved to vault.
 		Setup:    `sed -i -e 's/^mirrorlist=/#mirrorlist=/' -e 's|^#\?baseurl=http://mirror.centos.org|baseurl=https://vault.centos.org|' /etc/yum.repos.d/CentOS-*.repo`,
-		Packages: append([]string{"curl"}, elPackages...)},
+		Packages: append([]string{"curl", "python3"}, elPackages...), SystemdReplacement: true},
 	"el8":      {Name: "el8", Family: FamilyEL, From: "rockylinux/rockylinux:8", Packages: elPackages},
 	"el9":      {Name: "el9", Family: FamilyEL, From: "rockylinux/rockylinux:9", Packages: elPackages},
 	"el10":     {Name: "el10", Family: FamilyEL, From: "rockylinux/rockylinux:10", Packages: elPackages},
@@ -136,6 +148,13 @@ func BaseDockerfile(o OS) string {
 		b.WriteString("    systemctl enable dblaunch-hostkeys.service\n")
 	} else {
 		b.WriteString("    rm -f /etc/ssh/ssh_host_*\n")
+	}
+	if o.SystemdReplacement {
+		fmt.Fprintf(&b, "ADD --checksum=sha256:%s %s /usr/bin/systemctl\n", systemctlReplacementSHA256, systemctlReplacementURL)
+		b.WriteString("RUN chmod 0755 /usr/bin/systemctl\n")
+		// Host keys per node, then the replacement becomes PID 1.
+		b.WriteString(`CMD ["/bin/sh", "-c", "ssh-keygen -A >/dev/null 2>&1; exec /usr/bin/systemctl init"]` + "\n")
+		return b.String()
 	}
 	b.WriteString("STOPSIGNAL SIGRTMIN+3\n")
 	b.WriteString(`CMD ["/sbin/init"]` + "\n")
