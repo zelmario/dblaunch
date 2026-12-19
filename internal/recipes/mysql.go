@@ -37,6 +37,25 @@ func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 	if c.Get("mysql-router") != "" {
 		pkgs = append(pkgs, r.Extras["mysql-router"]...)
 	}
+	var repos []catalog.Repo
+	if c.Keyword == "mysql" && (c.Get("group-replication") != "" || c.Get("mysql-router") != "") {
+		// Oracle ships MySQL Shell (for the InnoDB Cluster metadata) and
+		// Router in its tools repositories on EL, and in the server's own
+		// component on apt, at their own versions: take the newest there.
+		if r.Repo.Kind == "rpm" {
+			tools, err := mysqlToolsRepo(r.Repo)
+			if err != nil {
+				return images.Install{}, err
+			}
+			repos = append(repos, tools)
+		}
+		if len(r.Extras["mysql-shell"]) == 0 {
+			pkgs = append(pkgs, "mysql-shell")
+		}
+		if c.Get("mysql-router") != "" && len(r.Extras["mysql-router"]) == 0 {
+			pkgs = append(pkgs, "mysql-router-community")
+		}
+	}
 	// Initialize the data directory in the image, so a deploy only starts
 	// the server. Each node gets its own server UUID at first start.
 	post := []string{"if [ ! -d /var/lib/mysql/mysql ]; then " +
@@ -44,7 +63,7 @@ func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 		"rm -f /var/lib/mysql/auto.cnf",
 		// The server starts only once its node configuration is written.
 		disableUnits("mysqld.service", "mysql.service")}
-	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: pkgs, Post: post}, nil
+	return images.Install{Repo: r.Repo, Repos: append(perconaDeps(r.Repo), repos...), Packages: pkgs, Post: post}, nil
 }
 
 // mysqlVersion returns the server version of a component, for SQL
@@ -57,6 +76,26 @@ func mysqlVersion(c *plan.Component) string {
 }
 
 func atLeast(v, min string) bool { return catalog.CompareVersions(v, min) >= 0 }
+
+// mysqlToolsRepo returns the repo.mysql.com tools repository that goes
+// with a server repository on EL.
+func mysqlToolsRepo(r catalog.Repo) (catalog.Repo, error) {
+	tools := map[string]string{
+		"mysql-8.4-community":        "mysql-tools-8.4-community",
+		"mysql-9.7-community":        "mysql-tools-9.7-community",
+		"mysql-innovation-community": "mysql-tools-innovation-community",
+		"mysql-8.0-community":        "mysql-tools-community",
+		"mysql-5.7-community":        "mysql-tools-community",
+	}
+	for server, t := range tools {
+		if strings.Contains(r.BaseURL, "/yum/"+server+"/") {
+			r.BaseURL = strings.Replace(r.BaseURL, "/yum/"+server+"/", "/yum/"+t+"/", 1)
+			r.Name, r.Module = t, ""
+			return r, nil
+		}
+	}
+	return r, fmt.Errorf("mysql: no MySQL tools repository for %s", r.BaseURL)
+}
 
 func mysqlConfig(n *plan.Node, c *plan.Component) string {
 	v := mysqlVersion(c)
