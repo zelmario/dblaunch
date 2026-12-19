@@ -86,6 +86,17 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	logical := c.Get("wal") == "logical"
 	configure := StepID(n.Name, c.Keyword, "configure")
 	startNow := src == "" || logical
+	if c.Get("start-db") == "0" && !hasKeyword(n, "patroni") {
+		// Installed and configured, not started: as anydbver's start-db=0.
+		g.Add(engine.Step{
+			ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
+			Run: func(ctx context.Context) error {
+				_, err := x.Exec(ctx, n.Name, pgConfigureScript(c, user, pass, false, pgLogicalWAL(x, n, c)))
+				return err
+			},
+		})
+		return
+	}
 	switch {
 	case hasKeyword(n, "patroni"):
 		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, "patroni", "start")})
@@ -400,6 +411,9 @@ func pgVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.C
 }
 
 func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	if c.Get("start-db") == "0" && !hasKeyword(n, "patroni") {
+		return nil
+	}
 	checks := []Check{{
 		Name: "root runs psql without a password",
 		Run: func(ctx context.Context) error {

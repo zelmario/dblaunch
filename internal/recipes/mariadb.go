@@ -39,6 +39,11 @@ func mariadbImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install,
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
+	for _, o := range []string{"group-replication", "mysql-router"} {
+		if c.Has(o) {
+			return images.Install{}, fmt.Errorf("mariadb has no %s: use galera for a MariaDB cluster", o)
+		}
+	}
 	pkgs := append([]string(nil), r.Packages...)
 	galera := mariadbInGalera(currentPlan, n, c)
 	if galera {

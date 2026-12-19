@@ -27,7 +27,7 @@ func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
-	pkgs := append([]string(nil), r.Packages...)
+	pkgs := withKerberosClient(c, o, r.Packages)
 	if c.Get("rocksdb") != "" {
 		pkgs = append(pkgs, r.Extras["rocksdb"]...)
 	}
@@ -127,9 +127,9 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	replicate := StepID(n.Name, c.Keyword, "replicate")
+	repDeps := []string{configure, StepID(src, srcComp.Keyword, "configure")}
 	g.Add(engine.Step{
-		ID: replicate, Node: n.Name, Timeout: 2 * time.Minute,
-		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
+		ID: replicate, Node: n.Name, Timeout: 2 * time.Minute, Deps: repDeps,
 		Run: func(ctx context.Context) error {
 			return mysqlReplicate(ctx, x, n.Name, src, c, user, pass)
 		},
@@ -327,6 +327,9 @@ func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			return err
 		},
 	}}
+	if c.Get("kerberos-server") != "" {
+		checks = append(checks, kerberosMySQLCheck(x, n))
+	}
 	if c.Has("group-replication") {
 		return append(checks, grChecks(x, n, c)...)
 	}

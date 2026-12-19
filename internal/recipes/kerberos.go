@@ -77,6 +77,9 @@ touch /root/kerberos-samba.configured
 		if pg := componentOf(m, isPostgres); pg != nil && pg.Get("kerberos-server") == n.Name {
 			kerberosPGSteps(g, x, m, pg, n.Name)
 		}
+		if my := mysqlComponent(m); my != nil && my.Get("kerberos-server") == n.Name {
+			kerberosMySQLSteps(g, x, m, my, n.Name)
+		}
 	}
 }
 
@@ -236,6 +239,30 @@ func kerberosMongoCheck(x *Ctx, n *plan.Node) Check {
 echo DbaPassword1 | kinit dbauser01@%[1]s >/dev/null
 mongosh --quiet --norc "mongodb://dbauser01%%40%[1]s@%[2]s:27017/?authMechanism=GSSAPI&authSource=%%24external&directConnection=true" --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q dbauser01
 kdestroy`, krbRealm, n.Name))
+		return err
+	}}
+}
+
+// kerberosMySQLSteps makes a Percona Server node a Kerberos client of the
+// KDC, as anydbver does: krb5.conf, kinit and the client plugin, so a
+// ticket for the realm's users works from the node. Percona Server has no
+// server-side Kerberos authentication plugin (authentication_kerberos is
+// MySQL Enterprise only), so MySQL logins still use passwords.
+func kerberosMySQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, my *plan.Component, kdc string) {
+	g.Add(engine.Step{
+		ID: StepID(n.Name, my.Keyword, "kerberos"), Node: n.Name, Timeout: time.Minute,
+		Deps: []string{BootStep(n.Name), StepID(kdc, "kerberos", "configure")},
+		Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, fmt.Sprintf("cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'\n%sDBLAUNCH_KRB5\n", krb5Conf(kdc, n.Name)))
+			return err
+		},
+	})
+}
+
+// kerberosMySQLCheck proves dbauser01 gets a ticket from the node.
+func kerberosMySQLCheck(x *Ctx, n *plan.Node) Check {
+	return Check{Name: "dbauser01@" + krbRealm + " gets a Kerberos ticket here", Run: func(ctx context.Context) error {
+		_, err := x.Exec(ctx, n.Name, "export KRB5CCNAME=/tmp/dblaunch-krb5cc\necho DbaPassword1 | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
 		return err
 	}}
 }
