@@ -121,7 +121,16 @@ func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archiv
 	if s := c.Get("standby"); s != "" {
 		standby = fmt.Sprintf("    standby_cluster:\n      host: %s\n      port: 5432\n      create_replica_methods: [basebackup]\n", s)
 	}
-	return fmt.Sprintf(`scope: %[1]s
+	// A throwaway replica does not need every copied file fsynced, twice.
+	maj := pgMajor(pg)
+	syncParams, syncBackup := "", ""
+	if atLeast(maj, "14") {
+		syncParams = "    recovery_init_sync_method: syncfs\n"
+	}
+	if atLeast(maj, "10") {
+		syncBackup = "    - no-sync\n"
+	}
+	return strings.NewReplacer("DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup).Replace(fmt.Sprintf(`scope: %[1]s
 name: %[2]s
 restapi:
   listen: 0.0.0.0:8008
@@ -171,16 +180,16 @@ postgresql:
       password: %[4]s
   parameters:
     unix_socket_directories: /var/run/postgresql
-  basebackup:
+DBLAUNCH_SYNC_PARAMS  basebackup:
     - checkpoint: fast
-watchdog:
+DBLAUNCH_SYNC_BASEBACKUPwatchdog:
   mode: "off"
 tags:
   nofailover: false
   noloadbalance: false
   clonefrom: false
   nosync: false
-`, c.Get("cluster"), n.Name, strings.Join(etcd, ","), q(pass), q(archive), standby)
+`, c.Get("cluster"), n.Name, strings.Join(etcd, ","), q(pass), q(archive), standby))
 }
 
 func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -226,10 +235,20 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			if hasKeyword(n, "pgbackrest") {
 				archive = "pgbackrest --stanza=db archive-push %p"
 			}
+			if root != n.Name && c.Get("standby") == "" {
+				// The leader creates a member's slot only in its next HA
+				// loop, up to loop_wait (10 s) later. Patroni names the slot
+				// after the member, so it adopts one made now.
+				slot := strings.NewReplacer("-", "_", ".", "_").Replace(n.Name)
+				if _, err := x.Exec(ctx, root, pgEnv(pgMajor(pg))+psql(fmt.Sprintf(
+					"SELECT 1 FROM pg_create_physical_replication_slot('%s', true) WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = '%s');", slot, slot))); err != nil {
+					return err
+				}
+			}
 			if _, err := x.Exec(ctx, n.Name, patroniStartScript(n, pg, c, members, archive)); err != nil {
 				return err
 			}
-			return patroniWait(ctx, x, n.Name, root == n.Name, c.Get("standby") != "")
+			return patroniWait(ctx, x, n.Name, root, c.Get("standby") != "")
 		},
 	})
 	vdeps := []string{start}
@@ -344,7 +363,8 @@ func patroniList(ctx context.Context, x *Ctx, node string) ([]patroniMember, err
 // patroniWait waits until the node's Patroni runs it as the leader, or
 // as a replica that streams. It asks the local REST API, which answers
 // at once; the cluster view in etcd only changes every loop_wait.
-func patroniWait(ctx context.Context, x *Ctx, node string, leader, standby bool) error {
+func patroniWait(ctx context.Context, x *Ctx, node, root string, standby bool) error {
+	leader := node == root
 	return waitFor(ctx, 4*time.Minute, 300*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, node, "curl -s http://127.0.0.1:8008/patroni || true")
 		if err != nil {
