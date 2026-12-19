@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/docker"
+	"github.com/zelmario/dblaunch/internal/proc"
 )
 
 // ToolsImage is the helper image: Alpine with iproute2, tc and ping,
@@ -526,7 +526,7 @@ func (c *Chaos) arm(st *State, ttl time.Duration) error {
 	st.Token = hex.EncodeToString(tok)
 	cmd := exec.Command(self, "-n", c.Scope.Namespace, "chaos", "expire", "--after", strconv.Itoa(int(ttl.Seconds())), "--token", st.Token)
 	cmd.Env = append(os.Environ(), "DBLAUNCH_USER="+c.Scope.User, "DBLAUNCH_HOME="+c.DataDir)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -539,7 +539,7 @@ func (c *Chaos) arm(st *State, ttl time.Duration) error {
 func (c *Chaos) disarm(st *State) {
 	if st.PID > 1 {
 		if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", st.PID)); err == nil && strings.Contains(string(b), st.Token) {
-			_ = syscall.Kill(st.PID, syscall.SIGTERM)
+			_ = proc.Terminate(st.PID)
 		}
 	}
 	st.PID, st.Token, st.Expires = 0, "", time.Time{}

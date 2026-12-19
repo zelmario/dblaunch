@@ -12,10 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/docker"
+	"github.com/zelmario/dblaunch/internal/proc"
 )
 
 // Percona Everest, as anydbver's `everest` command deploys it: a k3d
@@ -73,7 +73,7 @@ func portForwardEverest(kc string) error {
 	cmd := exec.Command(Bin("kubectl"), "-n", EverestNamespace, "port-forward", "svc/everest", "8080:8080", "--address", "0.0.0.0")
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+kc)
 	cmd.Stdout, cmd.Stderr = f, f
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

@@ -11,10 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/proc"
 )
 
 // DefaultPMMHA is anydbver's k8s-pmm-ha chart version.
@@ -140,7 +140,7 @@ func portForwardPMMHA(kc, ns string) error {
 	cmd := exec.Command(Bin("kubectl"), "-n", ns, "port-forward", "svc/pmm-ha-haproxy", "8443:443", "--address", "0.0.0.0")
 	cmd.Env = append(os.Environ(), "KUBECONFIG="+kc)
 	cmd.Stdout, cmd.Stderr = f, f
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -166,7 +166,7 @@ func stopPortForward(kc string) {
 	if err != nil || !strings.Contains(string(cmdline), "port-forward") {
 		return
 	}
-	_ = syscall.Kill(pid, syscall.SIGTERM)
+	_ = proc.Terminate(pid)
 }
 
 // PMMHAReady proves the admin logs in through the HAProxy service, with
