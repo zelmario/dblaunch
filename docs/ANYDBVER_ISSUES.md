@@ -77,6 +77,7 @@ Severity:
 | 3.18 | S2 | The ProxySQL galera and group scripts are unreachable from a dedicated ProxySQL node. The `repl` monitor user cannot be created on 9.x. | `tools/setup_proxysql_*.sh` | `percona-proxysql,master=node0` on a GR cluster | Detect the topology from the source. |
 | 3.19 | S2 | The first PXC node keeps `wsrep_node_name=pxc-cluster-node-1` and `gcomm://`. | `tools/galera_join` | Any PXC cluster | Set the node name and the full address on the first node. |
 | 3.20 | S3 | `haproxy-galera` node names are not rewritten to IPs, unlike `haproxy-pg`. | `anydbver.go:1345-1426` | `haproxy-galera:node1,node2` | Rewrite like the other lists, see 2.13. |
+| 3.21 | S2 | `haproxy-galera` checks backends with HTTP on port 9200 even when the PXC nodes have no `clustercheck`, so every backend is DOWN and port 3306 refuses connections. | `roles/haproxy` | `pxc:8.0 node1 pxc:8.0,master=node0,galera node2 haproxy-galera:node0,node1` | Use a TCP check when the backends do not run clustercheck. |
 
 ## 4. PostgreSQL family
 
@@ -101,6 +102,8 @@ Severity:
 | 4.17 | S2 | The Kerberos wait (300 s) and the Patroni standby wait (600 s) continue silently after the timeout, leaving a half-configured node. | `setup_pg_kerberos_samba.sh`, `setup_patroni.sh` | KDC or leader not ready | Fail after the timeout. |
 | 4.18 | S1 | Patroni (uses `yum`), repmgr, barman and the Kerberos script are EL-only. `ppg` has no Debian rows. | `tools/install_patroni.sh` and others | `os:jammy pg patroni` | Support apt, or reject in validation. |
 | 4.19 | S3 | `pgbouncer` on Debian/Ubuntu points at `/var/log/pgbouncer` and `/var/run/pgbouncer`, which the package may not create **(code reading)**. | `roles/pgbouncer` | `os:jammy pgbouncer:node1` | Create the directories. |
+| 4.20 | S2 | The PostgreSQL Kerberos setup inserts `host all all 0.0.0.0/0 gss` as the first `pg_hba.conf` line, so every remote password login (pgbouncer, HAProxy checks, barman, an application user) now needs a Kerberos ticket and fails. | `tools/setup_pg_kerberos_samba.sh:41-51` | `pg,kerberos-server=node2` with any remote md5 client | List only the domain users in that line. |
+| 4.21 | S3 | PostgreSQL replication slots are created without reserving WAL. When two replicas take base backups at once, the second backup's checkpoint can invalidate the first replica's slot on PostgreSQL 17 (`max_slot_wal_keep_size` exceeded by a segment), and its `pg_basebackup` fails. | `tools/setup_postgresql_replication.sh:20-29` | Three replicas of one PG 17 primary | Create the slot with `immediately_reserve => true`. |
 
 ## 5. MongoDB, ClickHouse and other node keywords
 
