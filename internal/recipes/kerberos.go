@@ -30,30 +30,41 @@ func kerberosImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install
 		return images.Install{}, fmt.Errorf("kerberos (Samba AD) needs a Debian or Ubuntu node: add os:jammy to %s", n.Name)
 	}
 	return images.Install{Packages: []string{"samba", "winbind", "krb5-user", "ldap-utils", "bind9-dnsutils"},
-		Post: []string{disableUnits("smbd", "nmbd", "winbind", "samba-ad-dc")}}, nil
+		Post: []string{disableUnits("smbd", "nmbd", "winbind", "samba-ad-dc"), sambaProvision(n.Name, c.Get("password"))}}, nil
+}
+
+// sambaProvision provisions the domain and its users in the image: 9 s of
+// a deploy's critical path. The DC is named after the node, which is the
+// container's hostname at run time. The domain SID and keys are the same
+// in every deploy from this image, which a throwaway KDC does not mind.
+// An image build has no CAP_SYS_ADMIN for security.* xattrs, so the NT
+// ACLs of sysvol live in tdb files instead.
+func sambaProvision(node, pass string) string {
+	return fmt.Sprintf(`rm -f /etc/samba/smb.conf && \
+samba-tool domain provision --realm=%[1]s --domain=EXAMPLE --server-role=dc --dns-backend=SAMBA_INTERNAL \
+  --host-name=%[2]s --option="netbios name = %[3]s" --adminpass=%[4]s \
+  --option="posix:eadb = /var/lib/samba/private/eadb.tdb" --option="vfs objects = dfs_samba4 acl_xattr xattr_tdb" \
+  --option="xattr_tdb:file = /var/lib/samba/private/xattr.tdb" \
+  --option="ldap server require strong auth = No" --option="dns forwarder = 127.0.0.11" >/tmp/provision.log 2>&1 || { tail -20 /tmp/provision.log; exit 1; }; \
+for i in 1 2 3; do samba-tool user create dbauser0$i DbaPassword$i >/dev/null && samba-tool user create devuser0$i DevPassword$i >/dev/null || exit 1; done; \
+rm -f /tmp/provision.log`, krbRealm, node, strings.ToUpper(node), shellQuote(pass))
 }
 
 func kerberosSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
-	pass := c.Get("password")
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 5 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`systemctl stop smbd nmbd winbind samba-ad-dc 2>/dev/null || true
-rm -f /etc/samba/smb.conf; rm -rf /var/lib/samba/private/* /var/lib/samba/sysvol 2>/dev/null || true
-samba-tool domain provision --realm=%[1]s --domain=EXAMPLE --server-role=dc --dns-backend=SAMBA_INTERNAL \
-  --adminpass=%[2]s --option="ldap server require strong auth = No" --option="dns forwarder = 127.0.0.11" >/tmp/dblaunch-provision.log 2>&1 || { tail -20 /tmp/dblaunch-provision.log; exit 1; }
+			// The image holds the provisioned domain and its users.
+			script := fmt.Sprintf(`systemctl stop smbd nmbd winbind 2>/dev/null || true
+[ -f /var/lib/samba/private/sam.ldb ] || { echo "the image has no provisioned domain"; exit 1; }
 cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'
-%[3]sDBLAUNCH_KRB5
+%[1]sDBLAUNCH_KRB5
 systemctl unmask samba-ad-dc >/dev/null 2>&1; systemctl enable samba-ad-dc >/dev/null 2>&1
 systemctl restart samba-ad-dc || { journalctl -u samba-ad-dc --no-pager | tail -15; exit 1; }
 for i in $(seq 1 300); do (exec 3<>/dev/tcp/127.0.0.1/88) 2>/dev/null && break; sleep 0.1; done
-for i in 1 2 3; do
-  samba-tool user create dbauser0$i DbaPassword$i >/dev/null 2>&1 || true
-  samba-tool user create devuser0$i DevPassword$i >/dev/null 2>&1 || true
-done
 samba-tool user list | grep -q dbauser01
 touch /root/kerberos-samba.configured
-`, krbRealm, shellQuote(pass), krb5Conf(n.Name, n.Name))
+`, krb5Conf(n.Name, n.Name))
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
