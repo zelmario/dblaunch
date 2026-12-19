@@ -178,7 +178,7 @@ Decided on 2026-12-18, all as recommended:
 | D3 | A catalogue generator in this repo reads vendor repository metadata, runs in CI and publishes a versioned file that `dblaunch update` downloads. |
 | D8 | Kubernetes operators land in Phase 4. |
 | D9 | `--fast` with a keyword that has no image exits 8 before creating anything, naming the keyword. |
-| D11 | anydbver baselines are measured in the dedicated namespace `dblp0`, never the default one, never with `anydbver test`. |
+| D11 | anydbver baselines are measured at the end of Phase 2, side by side with dbLaunch in the same session, preferably on the test box, in a dedicated namespace (`dblp0`), never with `anydbver test`. |
 | D12 | OS nodes keep sshd running, with a per-namespace key. |
 | D13 | Prebuilt images in a registry come later, after Phase 3. |
 | D14 | `ANYDBVER_*` variables are ignored. dbLaunch's own switches are named `DBLAUNCH_*`. |

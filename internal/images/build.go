@@ -1,0 +1,40 @@
+package images
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+// Exists reports whether an image tag is present locally.
+func Exists(ctx context.Context, tag string) bool {
+	return exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", tag).Run() == nil
+}
+
+// Build builds a Dockerfile (with no build context) into tag, unless the
+// tag already exists. Output goes to log when it is not nil.
+func Build(ctx context.Context, tag, dockerfile string, log *bytes.Buffer) error {
+	if Exists(ctx, tag) {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "docker", "build", "--progress=plain", "-t", tag, "-")
+	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
+	cmd.Stdin = strings.NewReader(dockerfile)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	if log != nil {
+		log.Write(out.Bytes())
+	}
+	if err != nil {
+		tail := out.String()
+		if len(tail) > 4000 {
+			tail = tail[len(tail)-4000:]
+		}
+		return fmt.Errorf("building %s: %w\n%s", tag, err, tail)
+	}
+	return nil
+}
