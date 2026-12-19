@@ -14,7 +14,7 @@ import (
 
 // MySQL family: Percona Server and MySQL Community share one recipe.
 func init() {
-	r := Recipe{Image: mysqlImage, Steps: mysqlSteps}
+	r := Recipe{Image: mysqlImage, Steps: mysqlSteps, Checks: mysqlChecks}
 	register("percona-server", r)
 	register("mysql", r)
 }
@@ -276,4 +276,38 @@ func mysqlVerifyReplication(ctx context.Context, x *Ctx, src, replica string) er
 		err = derr
 	}
 	return err
+}
+
+func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	if c.Get("start-db") == "0" {
+		return nil
+	}
+	checks := []Check{{
+		Name: "root runs mysql without a password",
+		Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, "mysql -N -e 'SELECT 1' >/dev/null")
+			return err
+		},
+	}}
+	src := c.Get("master")
+	if src == "" {
+		return checks
+	}
+	v := mysqlVersion(c)
+	return append(checks,
+		Check{Name: "replica threads running from " + src, Run: func(ctx context.Context) error {
+			out, err := x.Exec(ctx, n.Name, replicaStatus(v))
+			if err != nil {
+				return err
+			}
+			io, sql, lastErr := parseReplicaStatus(out)
+			if io != "Yes" || sql != "Yes" {
+				return fmt.Errorf("io=%s sql=%s %s", io, sql, lastErr)
+			}
+			return nil
+		}},
+		Check{Name: "a write on " + src + " reaches " + n.Name, Run: func(ctx context.Context) error {
+			return mysqlVerifyReplication(ctx, x, src, n.Name)
+		}},
+	)
 }

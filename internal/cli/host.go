@@ -11,6 +11,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/docker"
 	"github.com/zelmario/dblaunch/internal/dsl"
 	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/state"
 )
 
 func listContainers(g *globals, all bool) error {
@@ -62,6 +63,7 @@ func destroyCmd(g *globals) *cobra.Command {
 			if err := docker.Destroy(context.Background(), s); err != nil {
 				return err
 			}
+			_ = state.Remove(dataDir(), s)
 			if removeCache {
 				return notYet("destroy --remove-cache")
 			}
@@ -165,9 +167,11 @@ func namespaceCmd(g *globals) *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			for _, n := range args {
-				if err := docker.Destroy(context.Background(), docker.NewScope(g.user(), n)); err != nil {
+				s := docker.NewScope(g.user(), n)
+				if err := docker.Destroy(context.Background(), s); err != nil {
 					return err
 				}
+				_ = state.Remove(dataDir(), s)
 			}
 			return nil
 		},

@@ -47,6 +47,14 @@ type Recipe struct {
 	// Steps adds the configuration steps. Every step depends, directly
 	// or not, on BootStep(n.Name).
 	Steps func(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
+	// Checks prove a deployed component works; verify runs them.
+	Checks func(x *Ctx, n *plan.Node, c *plan.Component) []Check
+}
+
+// Check is one proof that part of an environment works.
+type Check struct {
+	Name string
+	Run  func(ctx context.Context) error
 }
 
 var registry = map[string]Recipe{}

@@ -16,7 +16,7 @@ import (
 // "verysecretpassword1^", listening on every interface, md5 from any
 // host (replication included), and root running psql without a password.
 func init() {
-	r := Recipe{Image: pgImage, Steps: pgSteps}
+	r := Recipe{Image: pgImage, Steps: pgSteps, Checks: pgChecks}
 	register("postgresql", r)
 	register("percona-postgresql", r)
 }
@@ -306,4 +306,26 @@ func pgVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.C
 		return fmt.Errorf("%s: no subscription worker is running", replica)
 	}
 	return nil
+}
+
+func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	checks := []Check{{
+		Name: "root runs psql without a password",
+		Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, `bash -lc "psql -X -tAc 'SELECT 1'" >/dev/null`)
+			return err
+		},
+	}}
+	src := c.Get("master")
+	if src == "" {
+		return checks
+	}
+	if c.Get("wal") == "logical" {
+		return append(checks, Check{Name: "subscribed to " + src, Run: func(ctx context.Context) error {
+			return pgVerifyLogical(ctx, x, n.Name, src, c)
+		}})
+	}
+	return append(checks, Check{Name: "streams from " + src + " and a write reaches it", Run: func(ctx context.Context) error {
+		return pgVerifyStreaming(ctx, x, n.Name, src)
+	}})
 }

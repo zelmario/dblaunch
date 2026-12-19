@@ -3,12 +3,14 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 
 	"fmt"
 	"github.com/zelmario/dblaunch/internal/deploy"
 	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/state"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -209,9 +211,22 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 			}
 		}
 	}
-	res, err := deploy.Run(context.Background(), p, deploy.Options{
-		Scope: g.scope(), Keep: keep, Memory: g.memory, CPUs: g.cpus, Events: events,
+	full, existing := p, []string(nil)
+	if keep {
+		if old, lerr := state.Load(dataDir(), g.scope()); lerr == nil {
+			full, existing = state.Merge(old.Plan, p)
+		}
+	}
+	res, err := deploy.Run(context.Background(), full, deploy.Options{
+		Scope: g.scope(), Keep: keep, Memory: g.memory, CPUs: g.cpus, Events: events, Existing: existing,
 	})
+	if res != nil {
+		cmd := append([]string{"dblaunch"}, os.Args[1:]...)
+		if serr := state.Save(dataDir(), g.scope(), &state.Namespace{User: g.scope().User, Namespace: g.scope().Namespace,
+			Deployed: time.Now().UTC(), Command: cmd, Plan: full}); serr != nil {
+			fmt.Fprintln(g.stderr, "Warning: could not record the namespace:", serr)
+		}
+	}
 	if res == nil {
 		return exitf(plan.CodeError, "Error: %v", err)
 	}

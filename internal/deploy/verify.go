@@ -1,0 +1,99 @@
+package deploy
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zelmario/dblaunch/internal/docker"
+	"github.com/zelmario/dblaunch/internal/node"
+	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/recipes"
+)
+
+// CheckResult is the outcome of one verify check.
+type CheckResult struct {
+	Node      string        `json:"node"`
+	Component string        `json:"component,omitempty"`
+	Check     string        `json:"check"`
+	OK        bool          `json:"ok"`
+	Error     string        `json:"error,omitempty"`
+	Duration  time.Duration `json:"duration_ns"`
+}
+
+// Verify proves a deployed environment works: every node runs systemd,
+// and every component passes its recipe's checks. Checks of different
+// nodes run in parallel.
+func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
+	x := &recipes.Ctx{Plan: p, Scope: s}
+	var (
+		mu  sync.Mutex
+		wg  sync.WaitGroup
+		out []CheckResult
+	)
+	add := func(r CheckResult) {
+		mu.Lock()
+		out = append(out, r)
+		mu.Unlock()
+	}
+	run := func(n, comp, name string, f func(context.Context) error) bool {
+		t0 := time.Now()
+		cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		defer cancel()
+		err := f(cctx)
+		r := CheckResult{Node: n, Component: comp, Check: name, OK: err == nil, Duration: time.Since(t0)}
+		if err != nil {
+			r.Error = strings.TrimSpace(err.Error())
+		}
+		add(r)
+		return err == nil
+	}
+	for _, n := range p.Nodes {
+		n := n
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if n.Provider == plan.ProviderOS {
+				ok := run(n.Name, "", "systemd is running", func(ctx context.Context) error {
+					out, err := node.Exec(ctx, s.Container(n.Name), "systemctl is-system-running || true")
+					if err != nil {
+						return err
+					}
+					if st := strings.TrimSpace(out); st != "running" && st != "degraded" {
+						return fmt.Errorf("system state %q", st)
+					}
+					return nil
+				})
+				if !ok {
+					return
+				}
+			}
+			for _, c := range n.Components {
+				r, ok := recipes.Lookup(c.Keyword)
+				if !ok || r.Checks == nil {
+					continue
+				}
+				for _, ch := range r.Checks(x, n, c) {
+					run(n.Name, c.Keyword, ch.Name, ch.Run)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	order := map[string]int{}
+	for i, n := range p.Nodes {
+		order[n.Name] = i
+	}
+	sortResults(out, order)
+	return out
+}
+
+func sortResults(rs []CheckResult, order map[string]int) {
+	for i := 1; i < len(rs); i++ {
+		for j := i; j > 0 && order[rs[j].Node] < order[rs[j-1].Node]; j-- {
+			rs[j], rs[j-1] = rs[j-1], rs[j]
+		}
+	}
+}

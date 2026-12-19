@@ -25,6 +25,10 @@ type Options struct {
 	Memory   string
 	CPUs     string
 	Parallel int // concurrent steps, 0 for no limit
+	// Existing names nodes of the plan that are already deployed (deploy
+	// --keep): they are not created or configured again, but other nodes
+	// can depend on them.
+	Existing []string
 	Events   func(engine.Event)
 }
 
@@ -48,7 +52,22 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	g.Add(engine.Step{ID: "namespace/network", Deps: prep, Timeout: time.Minute,
 		Run: func(ctx context.Context) error { return node.EnsureNetwork(ctx, o.Scope) }})
 
+	existing := map[string]bool{}
+	for _, name := range o.Existing {
+		existing[name] = true
+	}
 	for _, n := range p.Nodes {
+		if existing[n.Name] {
+			// Steps other nodes may depend on, already done.
+			done := func(context.Context) error { return nil }
+			g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Run: done})
+			for _, c := range n.Components {
+				for _, phase := range []string{"configure", "initiate"} {
+					g.Add(engine.Step{ID: recipes.StepID(n.Name, c.Keyword, phase), Node: n.Name, Run: done})
+				}
+			}
+			continue
+		}
 		if n.Provider != plan.ProviderOS {
 			return nil, fmt.Errorf("%s: %s nodes are not supported by this build yet", n.Name, n.Provider)
 		}
@@ -92,6 +111,10 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		create := n.Name + "/create"
 		g.Add(engine.Step{ID: create, Node: n.Name, Deps: []string{imgStep, "namespace/network"}, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error {
+				if o.Keep {
+					// A node named again with --keep is deployed afresh.
+					_, _ = docker.Run(ctx, "rm", "-f", "-v", o.Scope.Container(n.Name))
+				}
 				sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: tag, Provider: n.Provider, OS: n.OS,
 					Memory: o.Memory, CPUs: o.CPUs, Systemd: true}
 				return node.Create(ctx, sp)

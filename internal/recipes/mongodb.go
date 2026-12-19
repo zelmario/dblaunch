@@ -20,7 +20,7 @@ import (
 // interface, a keyfile per replica set, a 1 GB WiredTiger cache, and
 // mongosh logging in as dba for root without a password.
 func init() {
-	r := Recipe{Image: mongoImage, Steps: mongoSteps}
+	r := Recipe{Image: mongoImage, Steps: mongoSteps, Checks: mongoChecks}
 	register("percona-server-mongodb", r)
 	register("mongodb", r)
 }
@@ -244,4 +244,32 @@ func mongoURI(user, pass string) string {
 func urlEscape(s string) string {
 	r := strings.NewReplacer("%", "%25", "@", "%40", ":", "%3A", "/", "%2F", "?", "%3F", "#", "%23", "[", "%5B", "]", "%5D")
 	return r.Replace(s)
+}
+
+func mongoChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
+	if c.Get("start-db") == "0" {
+		return nil
+	}
+	checks := []Check{{
+		Name: "root runs mongosh as " + c.Get("user") + " without a password",
+		Run: func(ctx context.Context) error {
+			// Interactive mongosh reads .mongoshrc.js, as a user's shell does.
+			out, err := x.Exec(ctx, n.Name, `echo 'print("ok:" + db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.length)' | mongosh --quiet`)
+			if err != nil {
+				return err
+			}
+			if !strings.Contains(out, "ok:1") {
+				return fmt.Errorf("not authenticated: %s", strings.TrimSpace(out))
+			}
+			return nil
+		},
+	}}
+	rs := c.Get("replica-set")
+	if rs == "" {
+		return checks
+	}
+	return append(checks, Check{Name: "member of replica set " + rs, Run: func(ctx context.Context) error {
+		_, err := x.Exec(ctx, n.Name, mongoWaitSecondaryScript(n.Name, c.Get("user"), c.Get("password")))
+		return err
+	}})
 }

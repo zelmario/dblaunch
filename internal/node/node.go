@@ -87,7 +87,11 @@ func Exec(ctx context.Context, container, script string) (string, error) {
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
 	if err != nil {
-		return out.String(), fmt.Errorf("%w\n%s", err, tail(out.String(), 25))
+		t := tail(out.String(), 25)
+		if t == "" {
+			return out.String(), err
+		}
+		return out.String(), fmt.Errorf("%s (%w)", t, err)
 	}
 	return out.String(), nil
 }

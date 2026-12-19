@@ -98,7 +98,7 @@ as anydbver's.`,
 	pf.BoolVar(&g.json, "json", false, "print machine-readable JSON")
 
 	root.AddCommand(
-		deployCmd(g), planCmd(g), destroyCmd(g), listCmd(g), execCmd(g), shellCmd(g),
+		deployCmd(g), planCmd(g), verifyCmd(g), destroyCmd(g), listCmd(g), execCmd(g), shellCmd(g),
 		namespaceCmd(g), containerCmd(g), updateCmd(g), versionsCmd(g), testCmd(g),
 		playbookCmd(g), everestCmd(g), chaosCmd(g),
 	)
