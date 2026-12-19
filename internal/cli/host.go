@@ -10,6 +10,7 @@ import (
 
 	"github.com/zelmario/dblaunch/internal/docker"
 	"github.com/zelmario/dblaunch/internal/dsl"
+	"github.com/zelmario/dblaunch/internal/k8s"
 	"github.com/zelmario/dblaunch/internal/plan"
 	"github.com/zelmario/dblaunch/internal/state"
 )
@@ -60,6 +61,9 @@ func destroyCmd(g *globals) *cobra.Command {
 			if len(args) == 1 {
 				s = docker.NewScope(g.user(), args[0])
 			}
+			if err := k8s.DeleteClusters(context.Background(), s); err != nil {
+				return err
+			}
 			if err := docker.Destroy(context.Background(), s); err != nil {
 				return err
 			}
@@ -96,7 +100,7 @@ func execCmd(g *globals) *cobra.Command {
 			if !ok {
 				return exitf(plan.CodeError, "%q is not a node name", node)
 			}
-			dargs := []string{"exec", "-i"}
+			dargs := []string{"exec", "-i", "-u", "0"}
 			if isTerminal() {
 				dargs = append(dargs, "-t")
 			}

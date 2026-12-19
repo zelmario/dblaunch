@@ -55,6 +55,12 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if n.Provider == plan.ProviderK8s {
+				for _, ck := range k8sChecks(s, n) {
+					run(n.Name, ck.comp, ck.name, ck.run)
+				}
+				return
+			}
 			if n.Provider == plan.ProviderOS {
 				ok := run(n.Name, "", "systemd is running", func(ctx context.Context) error {
 					out, err := node.Exec(ctx, s.Container(n.Name), "systemctl is-system-running || true")

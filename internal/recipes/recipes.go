@@ -102,3 +102,16 @@ func waitFor(ctx context.Context, timeout, interval time.Duration, check func(co
 		}
 	}
 }
+
+// hasKeyword reports whether a node runs a component with keyword kw.
+func hasKeyword(n *plan.Node, kw string) bool {
+	if n == nil {
+		return false
+	}
+	for _, c := range n.Components {
+		if c.Keyword == kw {
+			return true
+		}
+	}
+	return false
+}

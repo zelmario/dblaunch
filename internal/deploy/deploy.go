@@ -45,6 +45,7 @@ type Result struct {
 func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	g := engine.NewGraph()
 	x := &recipes.Ctx{Plan: p, Scope: o.Scope}
+	recipes.UsePlan(p)
 	var prep []string
 	if !o.Keep {
 		g.Add(engine.Step{ID: "namespace/clean", Timeout: 2 * time.Minute,
@@ -72,6 +73,12 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		}
 		if n.Provider == plan.ProviderImage {
 			if err := addImageNode(g, x, n, o); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if n.Provider == plan.ProviderK8s {
+			if err := addK8sNode(g, n, o); err != nil {
 				return nil, err
 			}
 			continue
@@ -124,7 +131,7 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 					_, _ = docker.Run(ctx, "rm", "-f", "-v", o.Scope.Container(n.Name))
 				}
 				sp := node.Spec{Scope: o.Scope, Name: n.Name, Image: tag, Provider: n.Provider, OS: n.OS,
-					Memory: o.Memory, CPUs: o.CPUs, Systemd: true}
+					Memory: o.Memory, CPUs: o.CPUs, Systemd: true, Args: recipes.NodeArgs(x, n)}
 				return node.Create(ctx, sp)
 			}})
 		g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Deps: []string{create},

@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Labels on every object dbLaunch creates.
@@ -155,8 +157,23 @@ func Destroy(ctx context.Context, s Scope) error {
 		return err
 	}
 	if ids := strings.Fields(out); len(ids) > 0 {
-		if _, err := Run(ctx, append([]string{"rm", "-f", "-v"}, ids...)...); err != nil {
+		if clients := releaseNFS(ctx, ids); len(clients) > 0 {
+			// NFS clients go first, while their servers still answer.
+			if _, err := Run(ctx, append([]string{"rm", "-f", "-v"}, clients...)...); err != nil {
+				return err
+			}
+			ids = without(ids, clients)
+		}
+		if len(ids) == 0 {
+			// only NFS clients
+		} else if _, err := Run(ctx, append([]string{"rm", "-f", "-v"}, ids...)...); err != nil {
 			return err
+		}
+	}
+	// Volumes the namespace's nodes share (dbl-<user>-<ns>-*).
+	if vols, err := Run(ctx, "volume", "ls", "-q", "--filter", "name="+s.Network()+"-"); err == nil {
+		if v := strings.Fields(vols); len(v) > 0 {
+			_, _ = Run(ctx, append([]string{"volume", "rm", "-f"}, v...)...)
 		}
 	}
 	nets, err := Run(ctx, "network", "ls", "-q", "--filter", "name=^"+s.Network()+"$")
@@ -169,4 +186,45 @@ func Destroy(ctx context.Context, s Scope) error {
 		}
 	}
 	return nil
+}
+
+// releaseNFS unmounts NFS shares inside the containers about to be
+// removed and returns the containers that had some. Removing an NFS server
+// first would leave its clients' processes stuck in the kernel until the
+// mount times out, and Docker cannot kill such a container.
+func releaseNFS(ctx context.Context, ids []string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var clients []string
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			out, _ := Run(ctx, "exec", id, "sh", "-c",
+				"if grep -qs ' nfs' /proc/mounts; then umount -a -f -l -t nfs,nfs4 2>/dev/null; echo nfs; fi")
+			if strings.TrimSpace(out) == "nfs" {
+				mu.Lock()
+				clients = append(clients, id)
+				mu.Unlock()
+			}
+		}(id)
+	}
+	wg.Wait()
+	return clients
+}
+
+func without(all, drop []string) []string {
+	d := map[string]bool{}
+	for _, x := range drop {
+		d[x] = true
+	}
+	var out []string
+	for _, x := range all {
+		if !d[x] {
+			out = append(out, x)
+		}
+	}
+	return out
 }

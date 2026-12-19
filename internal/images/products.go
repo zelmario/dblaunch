@@ -18,6 +18,9 @@ type Install struct {
 	Repos    []catalog.Repo
 	Packages []string
 	Post     []string
+	// EPEL marks packages that need EPEL on EL (for example libssh2,
+	// which pgBackRest links).
+	EPEL bool
 }
 
 var repoID = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
@@ -31,7 +34,9 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 	repos := map[string]catalog.Repo{}
 	optional := map[string]bool{}
 	var pkgs, post []string
+	epel := false
 	for _, in := range installs {
+		epel = epel || in.EPEL
 		for _, r := range in.Repos {
 			if r.Name != "" {
 				repos[r.Name] = r
@@ -67,6 +72,11 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 			dir := "/etc/yum.repos.d"
 			if o.Family == FamilySUSE {
 				dir = "/etc/zypp/repos.d" // same ini format
+			} else {
+				// Vendor packages must not be hidden by the OS's module
+				// streams (EL8 hides MariaDB-server behind the mariadb
+				// module, for example).
+				gpg += "\\nmodule_hotfixes=1"
 			}
 			fmt.Fprintf(&b, "RUN printf '[%s]\\nname=%s\\nbaseurl=%s\\nenabled=1\\n%s\\n' > %s/%s.repo\n",
 				id, r.Name, r.BaseURL, gpg, dir, id)
@@ -87,6 +97,13 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 				"    echo 'deb [signed-by=%s] %s %s %s' > /etc/apt/sources.list.d/%s.list\n",
 				r.GPGKey, kr, kr, r.BaseURL, r.Suite, r.Comps, id)
 		}
+	}
+	if epel && o.Family == FamilyEL {
+		pm := "dnf"
+		if o.Name == "el7" {
+			pm = "yum"
+		}
+		fmt.Fprintf(&b, "RUN --mount=type=cache,target=/var/cache/%[1]s,sharing=locked \\\n    %[1]s -y --setopt=keepcache=1 install epel-release\n", pm)
 	}
 	if len(pkgs) > 0 {
 		pk := strings.Join(pkgs, " ")
