@@ -131,6 +131,10 @@ fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalct
 `)
 	if c.Has("galera") && bootstrap {
 		b.WriteString("galera_new_cluster || fail\nsystemctl enable \"$svc\" >/dev/null 2>&1 || true\n")
+	} else if c.Has("galera") {
+		// Two joiners at once sometimes time out opening the group
+		// channel while the donor serves the other one: try again.
+		b.WriteString("for t in 1 2 3; do systemctl enable --now \"$svc\" >/dev/null 2>&1 && break; [ $t = 3 ] && fail; sleep 2; done\n")
 	} else {
 		b.WriteString("systemctl enable --now \"$svc\" >/dev/null 2>&1 || fail\n")
 	}
