@@ -27,6 +27,8 @@ Warm timings on a 20-core test box, from `docs/TIMINGS.md`:
 | PSMDB sharded cluster with PBM, 10 nodes | 29.7 s | 39, with a backup |
 | PMM 3 with PS, PG and PSMDB clients | 19.4 s | 11 |
 
+Against anydbver v0.1.58 on the same box, a second deploy of the same topology is 8 to 30 times faster. A 16-node sharded PSMDB cluster with PBM and PMM takes 329 s with anydbver and 34 s with dbLaunch. The method, the full table and what failed are in `docs/BENCHMARKS.md`.
+
 ## Build
 
 dbLaunch needs Go 1.22 or newer and Docker:
@@ -86,6 +88,7 @@ $ dblaunch -n corpus test all --skip-os el7
 
 - `docs/CONTRACT.md`: what dbLaunch keeps from anydbver (syntax, meaning, exit codes) and what each deploy must deliver.
 - `docs/TIMINGS.md`: measured deploy times.
+- `docs/BENCHMARKS.md`: dbLaunch against anydbver on the same machine, with the method and the failures.
 - `docs/ANYDBVER_ISSUES.md`: anydbver bugs that dbLaunch does not carry over, written for the anydbver maintainers.
 - `docs/ANALYSIS.md`: the design and the decisions behind it.
 

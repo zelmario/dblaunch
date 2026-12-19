@@ -1,0 +1,46 @@
+time	name	tool	run	result	seconds	log
+2026-12-19T15:39:06Z	mongo-sharded-full	any	1	ok	351.4	bench-out/logs/mongo-sharded-full-any-1.log
+2026-12-19T15:44:40Z	mongo-sharded-full	any	2	ok	329.3	bench-out/logs/mongo-sharded-full-any-2.log
+2026-12-19T15:47:40Z	mongo-sharded-full	dbl	1	ok	175.9	bench-out/logs/mongo-sharded-full-dbl-1.log
+2026-12-19T15:48:17Z	mongo-sharded-full	dbl	2	ok	34.2	bench-out/logs/mongo-sharded-full-dbl-2.log
+2026-12-19T15:48:43Z	mongo-sharded-full	dbl	verify	ok: All 70 checks passed.	25.6	bench-out/logs/mongo-sharded-full-dbl-verify.log
+2026-12-19T15:50:22Z	psmdb-rs-pbm-minio	any	1	ok	97.2	bench-out/logs/psmdb-rs-pbm-minio-any-1.log
+2026-12-19T15:52:00Z	psmdb-rs-pbm-minio	any	2	ok	96.4	bench-out/logs/psmdb-rs-pbm-minio-any-2.log
+2026-12-19T15:53:19Z	psmdb-rs-pbm-minio	dbl	1	ok	76.7	bench-out/logs/psmdb-rs-pbm-minio-dbl-1.log
+2026-12-19T15:53:31Z	psmdb-rs-pbm-minio	dbl	2	ok	11.4	bench-out/logs/psmdb-rs-pbm-minio-dbl-2.log
+2026-12-19T15:53:40Z	psmdb-rs-pbm-minio	dbl	verify	ok: All 13 checks passed.	9.0	bench-out/logs/psmdb-rs-pbm-minio-dbl-verify.log
+2026-12-19T15:58:31Z	pxc-haproxy-pmm	any	1	ok	290.0	bench-out/logs/pxc-haproxy-pmm-any-1.log
+2026-12-19T16:03:26Z	pxc-haproxy-pmm	any	2	failed rc=4	292.4	bench-out/logs/pxc-haproxy-pmm-any-2.log
+2026-12-19T16:08:04Z	pxc-haproxy-pmm	dbl	1	ok	275.7	bench-out/logs/pxc-haproxy-pmm-dbl-1.log
+2026-12-19T16:08:37Z	pxc-haproxy-pmm	dbl	2	ok	27.8	bench-out/logs/pxc-haproxy-pmm-dbl-2.log
+2026-12-19T16:08:39Z	pxc-haproxy-pmm	dbl	verify	ok: All 19 checks passed.	1.2	bench-out/logs/pxc-haproxy-pmm-dbl-verify.log
+2026-12-19T16:15:15Z	gr-pmm	any	1	ok	393.7	bench-out/logs/gr-pmm-any-1.log
+2026-12-19T16:22:47Z	gr-pmm	any	2	ok	447.8	bench-out/logs/gr-pmm-any-2.log
+2026-12-19T16:26:29Z	gr-pmm	dbl	1	ok	214.6	bench-out/logs/gr-pmm-dbl-1.log
+2026-12-19T16:26:49Z	gr-pmm	dbl	2	ok	18.6	bench-out/logs/gr-pmm-dbl-2.log
+2026-12-19T16:26:49Z	gr-pmm	dbl	verify	ok: All 15 checks passed.	0.6	bench-out/logs/gr-pmm-dbl-verify.log
+2026-12-19T16:54:55Z	ps-tools	any	1	failed rc=4	1684.0	bench-out/logs/ps-tools-any-1.log
+2026-12-19T17:23:00Z	ps-tools	any	2	failed rc=4	1683.4	bench-out/logs/ps-tools-any-2.log
+2026-12-19T17:24:38Z	ps-tools	dbl	1	ok	96.0	bench-out/logs/ps-tools-dbl-1.log
+2026-12-19T17:24:53Z	ps-tools	dbl	2	ok	13.7	bench-out/logs/ps-tools-dbl-2.log
+2026-12-19T17:25:02Z	ps-tools	dbl	verify	ok: All 18 checks passed.	8.6	bench-out/logs/ps-tools-dbl-verify.log
+2026-12-19T17:27:20Z	patroni-proxies	any	1	ok	137.4	bench-out/logs/patroni-proxies-any-1.log
+2026-12-19T17:29:30Z	patroni-proxies	any	2	ok	128.3	bench-out/logs/patroni-proxies-any-2.log
+2026-12-19T17:30:38Z	patroni-proxies	dbl	1	ok	65.9	bench-out/logs/patroni-proxies-dbl-1.log
+2026-12-19T17:30:47Z	patroni-proxies	dbl	2	ok	8.0	bench-out/logs/patroni-proxies-dbl-2.log
+2026-12-19T17:30:55Z	patroni-proxies	dbl	verify	ok: All 17 checks passed.	8.0	bench-out/logs/patroni-proxies-dbl-verify.log
+2026-12-19T17:33:13Z	pg-repmgr	any	1	ok	136.7	bench-out/logs/pg-repmgr-any-1.log
+2026-12-19T17:35:22Z	pg-repmgr	any	2	ok	127.2	bench-out/logs/pg-repmgr-any-2.log
+2026-12-19T17:35:58Z	pg-repmgr	dbl	1	ok	34.8	bench-out/logs/pg-repmgr-dbl-1.log
+2026-12-19T17:36:06Z	pg-repmgr	dbl	2	ok	6.7	bench-out/logs/pg-repmgr-dbl-2.log
+2026-12-19T17:36:06Z	pg-repmgr	dbl	verify	ok: All 9 checks passed.	0.4	bench-out/logs/pg-repmgr-dbl-verify.log
+2026-12-19T17:38:21Z	mariadb-galera	any	1	ok	134.0	bench-out/logs/mariadb-galera-any-1.log
+2026-12-19T17:40:58Z	mariadb-galera	any	2	ok	155.0	bench-out/logs/mariadb-galera-any-2.log
+2026-12-19T17:42:09Z	mariadb-galera	dbl	1	ok	69.3	bench-out/logs/mariadb-galera-dbl-1.log
+2026-12-19T17:42:25Z	mariadb-galera	dbl	2	ok	15.2	bench-out/logs/mariadb-galera-dbl-2.log
+2026-12-19T17:42:26Z	mariadb-galera	dbl	verify	ok: All 9 checks passed.	0.6	bench-out/logs/mariadb-galera-dbl-verify.log
+2026-12-19T17:43:38Z	pgbackrest-minio	any	1	ok	71.4	bench-out/logs/pgbackrest-minio-any-1.log
+2026-12-19T17:44:52Z	pgbackrest-minio	any	2	ok	72.6	bench-out/logs/pgbackrest-minio-any-2.log
+2026-12-19T17:45:32Z	pgbackrest-minio	dbl	1	ok	39.2	bench-out/logs/pgbackrest-minio-dbl-1.log
+2026-12-19T17:45:35Z	pgbackrest-minio	dbl	2	ok	2.4	bench-out/logs/pgbackrest-minio-dbl-2.log
+2026-12-19T17:45:42Z	pgbackrest-minio	dbl	verify	ok: All 4 checks passed.	6.5	bench-out/logs/pgbackrest-minio-dbl-verify.log
