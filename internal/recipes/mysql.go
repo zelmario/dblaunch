@@ -105,6 +105,10 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			if err != nil {
 				return err
 			}
+			if c.Get("rocksdb") != "" {
+				// As anydbver: load the MyRocks engine with Percona's tool.
+				script += fmt.Sprintf("mysql -N -e \"SELECT 1 FROM information_schema.ENGINES WHERE ENGINE='ROCKSDB' AND SUPPORT IN ('YES','DEFAULT')\" | grep -q 1 || ps-admin --enable-rocksdb -uroot -p%s\n", shellQuote(pass))
+			}
 			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
@@ -329,6 +333,12 @@ func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	}}
 	if c.Get("kerberos-server") != "" {
 		checks = append(checks, kerberosMySQLCheck(x, n))
+	}
+	if c.Get("rocksdb") != "" {
+		checks = append(checks, Check{Name: "the ROCKSDB engine is available", Run: func(ctx context.Context) error {
+			_, err := x.Exec(ctx, n.Name, "mysql -N -e \"SELECT 1 FROM information_schema.ENGINES WHERE ENGINE='ROCKSDB' AND SUPPORT IN ('YES','DEFAULT')\" | grep -q 1")
+			return err
+		}})
 	}
 	if c.Has("group-replication") {
 		return append(checks, grChecks(x, n, c)...)
