@@ -240,13 +240,22 @@ dblaunch deploy ps:8.4        # the newest 8.4 release
 dblaunch deploy ps:8.4.3-3    # exactly this release
 ```
 
-`dblaunch versions` shows what each keyword can deploy:
+`dblaunch versions` shows what each keyword can deploy, end-of-life series included, one line per series:
 
 ```
-$ dblaunch versions ps --latest
-$ dblaunch versions pg --os jammy
-$ dblaunch versions psmdb --all        # end-of-life series too
+$ dblaunch versions psmdb --latest
+Percona Server for MongoDB (percona-server-mongodb): 12 versions
+  8.3  preview  8.3.18-6
+  8.0  lts      8.0.40-17
+  7.0  lts      7.0.50-26
+  6.0  eol      6.0.30-24
+Output omitted
 ```
+
+- `dblaunch versions` without a keyword gives every product with its newest version.
+- `--latest` keeps the newest version of each series, `--os` and `--arch` filter by platform.
+- `--all` lists each version with the OS and architectures it exists for.
+- An unpinned keyword deploys the newest `lts` series (else `ga`). `preview` and `eol` series deploy only when you name them, for example `psmdb:4.4`.
 
 - Versions come from the version catalogue, read from the vendor repositories. Each binary carries the catalogue of its build day. `dblaunch update` downloads the newest one.
 - A version is resolved for the node's OS and CPU. When a release does not exist there, the deploy stops before creating anything, with exit code 7 and the platforms that do have it.

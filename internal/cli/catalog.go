@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -19,6 +20,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/catalog/builtin"
 	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/recipes"
 )
 
 // dataDir is where dbLaunch keeps its catalogue: $DBLAUNCH_HOME, else
@@ -150,17 +152,36 @@ func versionsCmd(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "versions [software]",
 		Short: "List the versions dblaunch can deploy",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `List the versions dblaunch can deploy, end-of-life series included.
+
+  dblaunch versions              # every product, with its newest version
+  dblaunch versions psmdb        # every PSMDB version, one line per series
+  dblaunch versions psmdb --latest
+  dblaunch versions pg --os el9
+  dblaunch versions ps --all     # each version with the OS and arch it exists for
+  dblaunch --json versions ps    # machine-readable`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cat, err := loadCatalog()
 			if err != nil {
 				return err
+			}
+			if len(args) == 0 && !g.json {
+				return versionsOverview(g, cat, osName, arch)
 			}
 			var names []string
 			if len(args) == 1 {
 				k, ok := keywords.Lookup(args[0])
 				if !ok {
 					return exitf(plan.CodeUnknownKeyword, "Error: unknown keyword %q\n  Run 'dblaunch deploy help keywords' to list valid keywords.", args[0])
+				}
+				if _, ok := cat.Products[k.Name]; !ok {
+					if fr, ok := recipes.LookupFast(k.Name); ok && fr.Image != "" {
+						fmt.Fprintf(g.stdout, "%s runs from the image %s: any of its tags works, for example %s:%s.\nTags: https://hub.docker.com/r/%s/tags\n",
+							k.Name, fr.Image, args[0], orLatest(fr.DefaultTag), fr.Image)
+						return nil
+					}
+					return exitf(plan.CodeUnknownVersion, "Error: %s has no version list: see dblaunch deploy help %s", k.Name, k.Name)
 				}
 				names = []string{k.Name}
 			} else {
@@ -170,57 +191,151 @@ func versionsCmd(g *globals) *cobra.Command {
 					}
 				}
 			}
-			type row struct {
-				Keyword string `json:"keyword"`
-				Version string `json:"version"`
-				Series  string `json:"series"`
-				Status  string `json:"status"`
-				OS      string `json:"os"`
-				Arch    string `json:"arch"`
-			}
-			rows := []row{}
+			var out []versionRow
 			for _, name := range names {
-				rels, err := cat.Versions(name, osName, arch)
+				rows, err := versionRows(cat, name, osName, arch, latest)
 				if err != nil {
 					return exitf(plan.CodeUnknownVersion, "Error: %v", err)
 				}
-				p, _ := cat.Product(name)
-				seen := map[string]bool{}
-				for _, r := range rels {
-					st := p.SeriesStatus(r.Series)
-					if st == "eol" && !all {
-						continue
-					}
-					key := r.Version
-					if latest {
-						key = r.Series
-					}
-					if osName == "" || arch == "" {
-						key += "|" + r.OS + "|" + r.Arch
-					}
-					if seen[key] {
-						continue
-					}
-					seen[key] = true
-					rows = append(rows, row{name, r.Version, r.Series, st, r.OS, r.Arch})
-				}
+				out = append(out, rows...)
 			}
 			if g.json {
-				return g.printJSON(rows)
+				if out == nil {
+					out = []versionRow{}
+				}
+				return g.printJSON(out)
 			}
-			tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "KEYWORD\tVERSION\tSERIES\tSTATUS\tOS\tARCH")
-			for _, r := range rows {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", r.Keyword, r.Version, r.Series, r.Status, r.OS, r.Arch)
+			p, _ := cat.Product(names[0])
+			if all {
+				return printVersionsAll(g, p, out, osName, arch)
 			}
-			return tw.Flush()
+			return printVersionsBySeries(g, p, out, osName, arch)
 		},
 	}
-	c.Flags().StringVar(&osName, "os", "", "only this OS")
-	c.Flags().StringVar(&arch, "arch", "", "only this architecture (x86_64, aarch64)")
+	c.Flags().StringVar(&osName, "os", "", "only versions for this OS (el9, jammy, ...)")
+	c.Flags().StringVar(&arch, "arch", "", "only versions for this architecture (x86_64, aarch64)")
 	c.Flags().BoolVar(&latest, "latest", false, "only the newest version of each series")
-	c.Flags().BoolVar(&all, "all", false, "every version, end of life included")
+	c.Flags().BoolVar(&all, "all", false, "each version with the OS and architectures it exists for")
 	return c
+}
+
+// versionRow is one version of a product, with every platform it has.
+type versionRow struct {
+	Keyword   string   `json:"keyword"`
+	Version   string   `json:"version"`
+	Series    string   `json:"series"`
+	Status    string   `json:"status"`
+	Platforms []string `json:"platforms"` // os/arch
+}
+
+// versionRows returns a product's versions, newest first (the catalogue
+// keeps releases sorted), one row per version with its platforms.
+func versionRows(cat *catalog.Catalog, name, osName, arch string, latest bool) ([]versionRow, error) {
+	rels, err := cat.Versions(name, osName, arch)
+	if err != nil {
+		return nil, err
+	}
+	p, _ := cat.Product(name)
+	var rows []versionRow
+	idx := map[string]int{}
+	seriesSeen := map[string]string{}
+	for _, r := range rels {
+		if latest {
+			if v, ok := seriesSeen[r.Series]; ok && v != r.Version {
+				continue
+			}
+			seriesSeen[r.Series] = r.Version
+		}
+		i, ok := idx[r.Version]
+		if !ok {
+			i = len(rows)
+			idx[r.Version] = i
+			rows = append(rows, versionRow{Keyword: name, Version: r.Version, Series: r.Series, Status: p.SeriesStatus(r.Series)})
+		}
+		rows[i].Platforms = append(rows[i].Platforms, r.OS+"/"+r.Arch)
+	}
+	return rows, nil
+}
+
+func filterNote(osName, arch string) string {
+	n := ""
+	if osName != "" {
+		n += ", os " + osName
+	}
+	if arch != "" {
+		n += ", arch " + arch
+	}
+	return n
+}
+
+func printVersionsBySeries(g *globals, p *catalog.Product, rows []versionRow, osName, arch string) error {
+	fmt.Fprintf(g.stdout, "%s (%s): %d versions%s\n", p.Display, p.Keyword, len(rows), filterNote(osName, arch))
+	var order []string
+	by := map[string][]string{}
+	status := map[string]string{}
+	for _, r := range rows {
+		if _, ok := by[r.Series]; !ok {
+			order = append(order, r.Series)
+		}
+		by[r.Series] = append(by[r.Series], r.Version)
+		status[r.Series] = r.Status
+	}
+	sort.SliceStable(order, func(i, j int) bool { return catalog.CompareVersions(order[i], order[j]) > 0 })
+	tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
+	for _, s := range order {
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", s, status[s], strings.Join(by[s], "  "))
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	// The example is the series an unpinned deploy picks: lts, else ga.
+	pick := ""
+	for _, want := range []string{"lts", "ga"} {
+		for _, s := range order {
+			if pick == "" && status[s] == want {
+				pick = s
+			}
+		}
+	}
+	if pick != "" {
+		fmt.Fprintf(g.stdout, "\nDeploy a series with %s:%s (its newest release for the node's OS), or one version with %s:%s.\n",
+			p.Keyword, pick, p.Keyword, by[pick][0])
+	}
+	return nil
+}
+
+func printVersionsAll(g *globals, p *catalog.Product, rows []versionRow, osName, arch string) error {
+	fmt.Fprintf(g.stdout, "%s (%s): %d versions%s\n", p.Display, p.Keyword, len(rows), filterNote(osName, arch))
+	tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
+	for _, r := range rows {
+		fmt.Fprintf(tw, "  %s\t%s\t%s\n", r.Version, r.Status, strings.Join(r.Platforms, " "))
+	}
+	return tw.Flush()
+}
+
+func versionsOverview(g *globals, cat *catalog.Catalog, osName, arch string) error {
+	tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "SOFTWARE\tKEYWORD\tVERSIONS\tSERIES\tNEWEST")
+	for _, k := range keywords.All() {
+		p, ok := cat.Products[k.Name]
+		if !ok {
+			continue
+		}
+		rows, err := versionRows(cat, k.Name, osName, arch, false)
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+		series := map[string]bool{}
+		for _, r := range rows {
+			series[r.Series] = true
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\n", p.Display, k.Name, len(rows), len(series), rows[0].Version)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintln(g.stdout, "\nRun 'dblaunch versions <keyword>' for every version (for example dblaunch versions pg).")
+	return nil
 }
 
 // LatestReleaseURL answers with the newest dblaunch release.
@@ -303,4 +418,11 @@ func newerVersion(a, b string) bool {
 		}
 	}
 	return false
+}
+
+func orLatest(tag string) string {
+	if tag == "" {
+		return "latest"
+	}
+	return tag
 }
