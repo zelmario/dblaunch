@@ -12,6 +12,31 @@ import (
 //go:embed corpus.txt
 var text string
 
+// matrix.txt and k8s.txt are wider combination lists, run on the test box
+// (CORPUS=internal/corpus/matrix.txt tools/corpus/run.sh).
+var (
+	//go:embed matrix.txt
+	matrixText string
+	//go:embed k8s.txt
+	k8sText string
+)
+
+// Examples returns every deploy that verify proved, for deploy help:
+// the corpus, the matrix and the operators list, without repeats.
+func Examples() []Entry {
+	seen := map[string]bool{}
+	var out []Entry
+	for _, s := range []string{text, matrixText, k8sText} {
+		for _, e := range parse(s) {
+			if c := e.Command(); !seen[c] {
+				seen[c] = true
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
 // Entry is one built-in test.
 type Entry struct {
 	Name string   `json:"name"`

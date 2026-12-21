@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -43,19 +42,24 @@ func listContainers(g *globals, all bool) error {
 		}
 		return g.printJSON(cs)
 	}
-	tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAMESPACE\tNODE\tPROVIDER\tOS\tSTATE\tCONTAINER")
-	for _, c := range cs {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", c.Namespace, c.Node, c.Provider, c.OS, c.State, c.Name)
+	// As anydbver: Docker's own table of the namespace's containers.
+	args := []string{"ps", "-a"}
+	if len(cs) == 0 {
+		args = append(args, "--filter", "name=^$")
 	}
-	return tw.Flush()
+	for _, c := range cs {
+		args = append(args, "--filter", "name=^"+c.Name+"$")
+	}
+	out, err := docker.Run(context.Background(), args...)
+	fmt.Fprint(g.stdout, out)
+	return err
 }
 
 func listCmd(g *globals) *cobra.Command {
 	var all bool
 	c := &cobra.Command{
 		Use:   "list",
-		Short: "List the nodes of the namespace",
+		Short: "List the containers of the namespace (docker ps), or with --json its nodes",
 		Args:  cobra.NoArgs,
 		RunE:  func(cmd *cobra.Command, args []string) error { return listContainers(g, all) },
 	}

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"io"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -102,7 +104,35 @@ as anydbver's.`,
 		namespaceCmd(g), containerCmd(g), updateCmd(g), versionsCmd(g), testCmd(g),
 		playbookCmd(g), everestCmd(g), chaosCmd(g), mcpCmd(g),
 	)
+	root.SetHelpCommand(helpCmd(g, root))
 	return root
+}
+
+// helpCmd is cobra's help command, plus the topics deploy help shows:
+// "help keywords" and "help <keyword>" print the keyword help, so the
+// commands in deploy help's banner all work.
+func helpCmd(g *globals, root *cobra.Command) *cobra.Command {
+	return &cobra.Command{
+		Use:   "help [command | keywords | keyword]",
+		Short: "Help about any command, keyword or deploy example",
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				if args[0] == "keywords" {
+					return deployHelp(g, args)
+				}
+				if _, ok := keywords.Lookup(args[0]); ok {
+					if cmd, _, err := root.Find(args); err != nil || cmd == root {
+						return deployHelp(g, args)
+					}
+				}
+			}
+			cmd, _, err := root.Find(args)
+			if err != nil || cmd == nil {
+				return exitf(plan.CodeError, "unknown help topic %q, run 'dblaunch deploy help keywords'", strings.Join(args, " "))
+			}
+			return cmd.Help()
+		},
+	}
 }
 
 func versionString() string {

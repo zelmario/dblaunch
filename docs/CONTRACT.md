@@ -17,6 +17,11 @@ Every anydbver command, subcommand, positional argument and flag (long and short
 - `test <pattern|all|list>` (`--skip-os`, `--registry-cache`), `playbook`, `everest`, `chaos …`
 - Global flags `-p/--provider`, `-n/--namespace`, `-m/--memory`, `--cpus`, `--verbose`, `-v/--version`
 
+Output that users read the same way as with anydbver:
+
+- `list` and `container list` print Docker's own `docker ps -a` table of the namespace's containers. With `--json`, dbLaunch's node list (node, provider, OS, state).
+- `deploy help` prints the same three-line banner and then the full list of example deploys; `deploy help <keyword> [keyword...]` prints aliases, options with their defaults, and the examples that use the keyword; `deploy help keywords` lists the keywords. The examples are dbLaunch's own, `internal/corpus/{corpus,matrix,k8s}.txt`, and every one is proven by `verify`. `help keywords` and `help <keyword>` work too: anydbver's banner names them, but anydbver answers "Unknown help topic".
+
 dbLaunch may add commands and flags (`plan`, `verify`, `--fast`, `--json` everywhere, `mcp`). It never changes the meaning of an existing one.
 
 Where anydbver's behaviour is a bug (`docs/ANYDBVER_ISSUES.md` section 7), dbLaunch keeps the syntax and fixes the behaviour:

@@ -1,5 +1,5 @@
 # Combination matrix: wider than the corpus, run with
-#   CORPUS=tools/matrix/matrix.txt tools/corpus/run.sh -b dblaunch -n matrix
+#   CORPUS=internal/corpus/matrix.txt tools/corpus/run.sh -b dblaunch -n matrix
 # Format: <name> | <deploy arguments>
 
 # MySQL family: versions, GTID modes, engines, operating systems

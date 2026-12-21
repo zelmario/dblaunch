@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/zelmario/dblaunch/internal/corpus"
 	"os"
+	"sort"
 	"sync"
 	"time"
 
@@ -140,23 +142,38 @@ func printPlan(g *globals, p *plan.Plan) {
 	}
 }
 
+const deployHelpBanner = `Help on deployment commands:
+dblaunch deploy help              # shows a full list of examples
+dblaunch deploy help [keyword]    # shows options and examples for a keyword (software)
+dblaunch deploy help keywords     # shows a list of keywords (software)
+`
+
+// deployHelp prints the examples, the keyword list, or a keyword's
+// options and examples. Every example is a deploy that verify proved
+// (internal/corpus).
 func deployHelp(g *globals, args []string) error {
 	w := g.stdout
-	switch {
-	case len(args) == 0:
-		fmt.Fprint(w, `Deploy syntax:
+	examples := corpus.Examples()
+	sort.Slice(examples, func(i, j int) bool { return examples[i].Command() < examples[j].Command() })
+	if len(args) == 0 {
+		if g.json {
+			return g.printJSON(examples)
+		}
+		fmt.Fprint(w, deployHelpBanner)
+		fmt.Fprint(w, `
+Syntax: dblaunch deploy [node0 keywords] node1 [keywords] node2 [keywords]...
+Each keyword is written keyword[:version][,option=value][,flag]. Options that
+name another node (master=node0, s3=node0/bucket, server=node0:8443) wire the
+nodes together. 'dblaunch plan <deploy arguments>' shows what a deploy creates.
 
-  dblaunch deploy [node0 keywords] node1 [keywords] node2 [keywords]...
-
-Each keyword is written keyword[:version][,option=value][,flag]. Tokens before
-the first nodeN belong to node0. Options that name another node (master=node0,
-s3=node0/bucket, server=node0:8443) wire the nodes together.
-
-  dblaunch deploy help keywords     list every keyword and alias
-  dblaunch deploy help <keyword>    options and defaults of a keyword
-  dblaunch plan <deploy arguments>  show what a deploy would create
+Examples:
 `)
-	case args[0] == "keywords":
+		for _, e := range examples {
+			fmt.Fprintln(w, "dblaunch deploy "+e.Command())
+		}
+		return nil
+	}
+	if args[0] == "keywords" {
 		if g.json {
 			return g.printJSON(keywords.All())
 		}
@@ -167,14 +184,37 @@ s3=node0/bucket, server=node0:8443) wire the nodes together.
 			}
 			fmt.Fprintln(w, line)
 		}
-	default:
-		k, ok := keywords.Lookup(args[0])
+		return nil
+	}
+	type keywordHelp struct {
+		*keywords.Keyword
+		Examples []string `json:"examples"`
+	}
+	var out []keywordHelp
+	for _, a := range args {
+		k, ok := keywords.Lookup(a)
 		if !ok {
-			return exitf(plan.CodeUnknownKeyword, "unknown keyword %q, run 'dblaunch deploy help keywords'", args[0])
+			return exitf(plan.CodeUnknownKeyword, "unknown keyword %q, run 'dblaunch deploy help keywords'", a)
 		}
-		if g.json {
-			return g.printJSON(k)
+		h := keywordHelp{Keyword: k}
+		for _, e := range examples {
+			if usesKeyword(e.Args, k.Name) {
+				h.Examples = append(h.Examples, "dblaunch deploy "+e.Command())
+			}
 		}
+		out = append(out, h)
+	}
+	if g.json {
+		if len(out) == 1 {
+			return g.printJSON(out[0])
+		}
+		return g.printJSON(out)
+	}
+	for i, h := range out {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		k := h.Keyword
 		fmt.Fprintf(w, "%s", k.Name)
 		if len(k.Aliases) > 0 {
 			fmt.Fprintf(w, " (aliases: %s)", strings.Join(k.Aliases, ", "))
@@ -197,8 +237,29 @@ s3=node0/bucket, server=node0:8443) wire the nodes together.
 		if k.Image {
 			printOpts("options with docker-image or --fast:", k.ImageOptions)
 		}
+		if len(h.Examples) > 0 {
+			fmt.Fprintln(w, "examples:")
+			for _, e := range h.Examples {
+				fmt.Fprintln(w, "  "+e)
+			}
+		}
 	}
 	return nil
+}
+
+// usesKeyword reports whether deploy arguments use keyword kw (by its
+// name or an alias) on some node.
+func usesKeyword(args []string, kw string) bool {
+	for _, t := range args {
+		name := t
+		if i := strings.IndexAny(name, ":,"); i >= 0 {
+			name = name[:i]
+		}
+		if k, ok := keywords.Lookup(name); ok && k.Name == kw {
+			return true
+		}
+	}
+	return false
 }
 
 func runDeploy(g *globals, p *plan.Plan, keep bool) error {
