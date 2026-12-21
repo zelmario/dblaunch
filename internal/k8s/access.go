@@ -37,7 +37,7 @@ func Access(ctx context.Context, kc string, c *plan.Component) []Login {
 			pod, ctr, svc = name+"-mongos-0", "mongos", name+"-mongos:27017"
 		}
 		return []Login{{Name: "MongoDB", Namespace: ns, Service: svc, User: user, Password: pass,
-			Client: exec(pod, ctr, "mongosh", "-u", user, "-p", "'"+pass+"'", "--authenticationDatabase", "admin")}}
+			Client: exec(pod, ctr, "mongosh", "-u", shq(user), "-p", shq(pass), "--authenticationDatabase", "admin")}}
 	case "percona-xtradb-cluster-operator":
 		pass, _ := secret(ctx, kc, ns, secretsName(ctx, kc, c, "{.spec.secretsName}"), "root")
 		proxy := name + "-haproxy:3306"
@@ -45,11 +45,11 @@ func Access(ctx context.Context, kc string, c *plan.Component) []Login {
 			proxy = name + "-proxysql:3306"
 		}
 		return []Login{{Name: "PXC", Namespace: ns, Service: proxy, User: "root", Password: pass,
-			Client: exec(name+"-pxc-0", "pxc", "mysql", "-uroot", "-p'"+pass+"'")}}
+			Client: exec(name+"-pxc-0", "pxc", "mysql", "-uroot", "-p"+shq(pass))}}
 	case "percona-server-mysql-operator":
 		pass, _ := secret(ctx, kc, ns, secretsName(ctx, kc, c, "{.spec.secretsName}"), "root")
 		return []Login{{Name: "MySQL", Namespace: ns, Service: name + "-mysql-primary:3306", User: "root", Password: pass,
-			Client: exec(name+"-mysql-0", "mysql", "mysql", "-uroot", "-p'"+pass+"'")}}
+			Client: exec(name+"-mysql-0", "mysql", "mysql", "-uroot", "-p"+shq(pass))}}
 	case "percona-postgresql-operator", "crunchy-postgres-operator", "cloudnative-pg-operator":
 		l := Login{Name: "PostgreSQL", Namespace: ns}
 		if c.Keyword == "cloudnative-pg-operator" {
@@ -77,3 +77,6 @@ func Access(ctx context.Context, kc string, c *plan.Component) []Login {
 	}
 	return nil
 }
+
+// shq quotes s for a POSIX shell. Operator passwords contain any character.
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

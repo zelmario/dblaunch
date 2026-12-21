@@ -17,10 +17,12 @@ func Exists(ctx context.Context, tag string) bool {
 // Build builds a Dockerfile (with no build context) into tag, unless the
 // tag already exists. Output goes to log when it is not nil.
 func Build(ctx context.Context, tag, dockerfile string, log *bytes.Buffer) error {
-	if Exists(ctx, tag) {
+	if Exists(ctx, tag) || pull(ctx, tag) {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "docker", "build", "--progress=plain", "-t", tag, "-")
+	// The source label links images published to ghcr.io to the repository.
+	cmd := exec.CommandContext(ctx, "docker", "build", "--progress=plain", "-t", tag,
+		"--label", "org.opencontainers.image.source=https://github.com/zelmario/dblaunch", "-")
 	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
 	cmd.Stdin = strings.NewReader(dockerfile)
 	var out bytes.Buffer

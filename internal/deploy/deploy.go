@@ -64,6 +64,9 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	g.Add(engine.Step{ID: "namespace/network", Deps: prep, Timeout: time.Minute,
 		Run: func(ctx context.Context) error { return node.EnsureNetwork(ctx, o.Scope) }})
 
+	// users lists, per base or stage image step, the node images built on
+	// it. When all of them are here or prebuilt, the step has nothing to do.
+	users := map[string][]string{}
 	existing := map[string]bool{}
 	for _, name := range o.Existing {
 		existing[name] = true
@@ -117,7 +120,12 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		baseStep := "image/" + baseTag
 		if !g.Has(baseStep) {
 			g.Add(engine.Step{ID: baseStep, Timeout: 30 * time.Minute,
-				Run: func(ctx context.Context) error { return images.Build(ctx, baseTag, baseDF, nil) }})
+				Run: func(ctx context.Context) error {
+					if allHave(ctx, users[baseStep]) {
+						return nil // every node image using it is here or prebuilt
+					}
+					return images.Build(ctx, baseTag, baseDF, nil)
+				}})
 		}
 		var installs []images.Install
 		for _, c := range n.Components {
@@ -142,19 +150,29 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 			installs = append(installs, in)
 		}
 		tag, imgStep := baseTag, baseStep
+		if len(installs) == 0 {
+			users[baseStep] = append(users[baseStep], "") // the node runs the base itself
+		}
 		if len(installs) > 0 {
 			df := images.ProductDockerfile(osd, baseTag, installs)
 			tag = images.Tag("node", osd.Name, df)
 			imgStep = "image/" + tag
+			users[baseStep] = append(users[baseStep], tag)
 			deps := []string{baseStep}
 			for _, in := range installs {
 				for _, st := range in.Stages {
 					id := "image/" + st.Tag
 					deps = append(deps, id)
+					users[id] = append(users[id], tag)
 					if !g.Has(id) {
 						st := st
 						g.Add(engine.Step{ID: id, Timeout: 60 * time.Minute,
-							Run: func(ctx context.Context) error { return images.Build(ctx, st.Tag, st.Dockerfile, nil) }})
+							Run: func(ctx context.Context) error {
+								if allHave(ctx, users[id]) {
+									return nil
+								}
+								return images.Build(ctx, st.Tag, st.Dockerfile, nil)
+							}})
 					}
 				}
 			}
@@ -301,4 +319,18 @@ func addImageNode(g *engine.Graph, x *recipes.Ctx, n *plan.Node, o Options) erro
 		fr.Steps(g, x, n, comp)
 	}
 	return nil
+}
+
+// allHave reports whether every image in tags is present or was pulled. An
+// empty tag stands for a node that runs the base image itself.
+func allHave(ctx context.Context, tags []string) bool {
+	if len(tags) == 0 {
+		return false
+	}
+	for _, t := range tags {
+		if t == "" || !images.Have(ctx, t) {
+			return false
+		}
+	}
+	return true
 }

@@ -233,6 +233,15 @@ func noteNewRelease(ctx context.Context, g *globals) {
 	if Version == "dev" || os.Getenv("DBLAUNCH_NO_RELEASE_CHECK") != "" {
 		return
 	}
+	tag, url, err := latestRelease(ctx)
+	if err != nil || !newerVersion(tag, Version) {
+		return
+	}
+	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\n", strings.TrimPrefix(tag, "v"), strings.TrimPrefix(Version, "v"), url)
+}
+
+// latestRelease returns the tag and page of the newest dblaunch release.
+func latestRelease(ctx context.Context) (tag, url string, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -240,25 +249,25 @@ func noteNewRelease(ctx context.Context, g *globals) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, LatestReleaseURL, nil)
 	if err != nil {
-		return
+		return "", "", err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return
+		return "", "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("%s: %s", LatestReleaseURL, resp.Status)
+	}
 	var rel struct {
 		Tag string `json:"tag_name"`
 		URL string `json:"html_url"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&rel) != nil {
-		return
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return "", "", err
 	}
-	if !newerVersion(rel.Tag, Version) {
-		return
-	}
-	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\n", strings.TrimPrefix(rel.Tag, "v"), strings.TrimPrefix(Version, "v"), rel.URL)
+	return rel.Tag, rel.URL, nil
 }
 
 // newerVersion reports whether tag a is a later release than b. Both are

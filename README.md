@@ -18,7 +18,7 @@ All 10 checks passed.
 
 ## How it works
 
-1. **Real OS nodes by default.** Each node is a container with systemd, and packages come from the vendor repositories at the exact version you ask for. Package installs are cached as image layers, so a repeat deploy only starts containers and configures them.
+1. **Real OS nodes by default.** Each node is a container with systemd, and packages come from the vendor repositories at the exact version you ask for. Package installs are cached as image layers, so a repeat deploy only starts containers and configures them. The images of common combinations are prebuilt every night on ghcr.io, so even a first deploy of them downloads an image instead of installing packages.
 2. **Vendor images with `--fast`.** `--fast`, or `docker-image` on a node, runs the official or vendor image instead, without systemd.
 3. **A step graph, not a playbook.** Every node configures in parallel. A step waits only for what it needs, for example a replica for its source.
 4. **Proof with `verify`.** Each component ships checks that do real work: a row written on the primary is read on every replica, a backup lands in MinIO, PMM lists the service.
@@ -44,7 +44,7 @@ $ curl -fsSL https://raw.githubusercontent.com/zelmario/dblaunch/main/install.sh
 $ dblaunch versions ps
 ```
 
-The script picks the build for your OS and CPU and checks its SHA-256. Releases ship builds for Linux and macOS on x86_64 and arm64, and Windows zips, which are not tested yet. To install by hand, download `dblaunch_<OS>_<arch>.tar.gz` from the [releases page](https://github.com/zelmario/dblaunch/releases/latest) and put `dblaunch` in your `PATH`.
+`dblaunch doctor` then checks the host: Docker access, free disk, kernel settings, network and catalogue. The script picks the build for your OS and CPU and checks its SHA-256. Releases ship builds for Linux and macOS on x86_64 and arm64, and Windows zips, which are not tested yet. To install by hand, download `dblaunch_<OS>_<arch>.tar.gz` from the [releases page](https://github.com/zelmario/dblaunch/releases/latest) and put `dblaunch` in your `PATH`.
 
 To build from source, with Go 1.22 or newer:
 

@@ -91,6 +91,10 @@ For Kubernetes deploys, `dblaunch shell` opens a shell with `kubectl` and `helm`
 
 These are samples. Any keyword combines with any other, on any number of nodes, with any sizes.
 
+## When the host is the problem
+
+Exit code 2 or 3, a disk full, k3d pods with "too many open files", a repository that does not answer: run `dblaunch doctor`. It checks Docker, disk, kernel settings, network, the catalogue and the release, and prints the command that fixes each problem.
+
 ## Exit codes
 
 0 success, 1 usage or internal error, 2 Docker not usable by this user, 3 backend problem, 4 deploy or verify failed, 5 `docker-image` mixed with other keywords on one node, 6 unknown keyword, 7 unknown or unavailable version (also: no release for that OS), 8 unknown option or unsupported combination. `exec` returns the command's exit code.

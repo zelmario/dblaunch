@@ -213,10 +213,10 @@ func pgdgRPMKey(t target, major string) string {
 // end of life (the live URL answers 410) and keeps it, with every older
 // build, on yum-archive.postgresql.org. SUSE targets read the PGDG zypper
 // repositories, which have no archive.
-func pgdgRPM(_ *generator, t target) ([]catalog.Repo, error) {
+func pgdgRPM(g *generator, t target) ([]catalog.Repo, error) {
 	o := osDefs[t.OS]
 	var out []catalog.Repo
-	for _, m := range pgMajors {
+	for _, m := range g.pgMajors() {
 		name := "pgdg" + strings.ReplaceAll(m, ".", "")
 		if o.suse() {
 			out = append(out, catalog.Repo{
@@ -259,7 +259,7 @@ func pgdgDeb(_ *generator, t target) ([]catalog.Repo, error) {
 
 // mysqlStreams maps the repo.mysql.com path to the yum repo id and the apt
 // component of each release stream.
-var mysqlStreams = []struct{ path, id, comp string }{
+var mysqlStreams = []mysqlStream{
 	{"mysql-9.7-community", "mysql-9.7-lts-community", "mysql-9.7-lts"},
 	{"mysql-innovation-community", "mysql-innovation-community", "mysql-innovation"},
 	{"mysql-8.4-community", "mysql-8.4-lts-community", "mysql-8.4-lts"},
@@ -268,10 +268,10 @@ var mysqlStreams = []struct{ path, id, comp string }{
 	{"mysql-5.6-community", "mysql56-community", "mysql-5.6"},
 }
 
-func mysqlRepos(_ *generator, t target) ([]catalog.Repo, error) {
+func mysqlRepos(g *generator, t target) ([]catalog.Repo, error) {
 	o := osDefs[t.OS]
 	var out []catalog.Repo
-	for _, s := range mysqlStreams {
+	for _, s := range g.mysqlStreams() {
 		if o.Kind == "rpm" {
 			out = append(out, catalog.Repo{
 				Kind:    "rpm",
@@ -318,10 +318,10 @@ func atoiSafe(s string) int {
 
 var mongoSeries = []string{"9.0", "8.3", "8.2", "8.0", "7.0", "6.0", "5.0", "4.4"}
 
-func mongoRepos(_ *generator, t target) ([]catalog.Repo, error) {
+func mongoRepos(g *generator, t target) ([]catalog.Repo, error) {
 	o := osDefs[t.OS]
 	var out []catalog.Repo
-	for _, s := range mongoSeries {
+	for _, s := range g.mongoSeries() {
 		r := catalog.Repo{Name: "mongodb-org-" + s, GPGKey: mongoKey(s)}
 		if o.Kind == "rpm" {
 			r.Kind = "rpm"
@@ -392,7 +392,7 @@ var products = []product{
 	{
 		Keyword: "percona-server", Display: "Percona Server for MySQL", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("mysql", "ps-97-lts", "ps-84-lts", "ps-8x-innovation", "ps-80"), rules{
+			rpmSrc(perconaSeriesRepos("mysql", `^ps-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "ps-97-lts", "ps-84-lts", "ps-8x-innovation", "ps-80"), rules{
 				Anchor:   re(`^percona-server-server$`),
 				With:     []string{"percona-server-client", "percona-server-shared"},
 				Optional: []string{"percona-icu-data-files", "percona-server-shared-compat"},
@@ -409,7 +409,7 @@ var products = []product{
 				Optional: []string{"Percona-Server-shared-compat-{1}"},
 				Extras:   map[string][]string{"rocksdb": {"Percona-Server-rocksdb-{1}"}},
 			}),
-			debSrc(perconaRepos("", "ps-97-lts", "ps-84-lts", "ps-8x-innovation", "ps-80"), rules{
+			debSrc(perconaSeriesRepos("", `^ps-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "ps-97-lts", "ps-84-lts", "ps-8x-innovation", "ps-80"), rules{
 				Anchor: re(`^percona-server-server$`),
 				With:   []string{"percona-server-client", "percona-server-common"},
 				Extras: map[string][]string{
@@ -423,7 +423,7 @@ var products = []product{
 	{
 		Keyword: "percona-xtradb-cluster", Display: "Percona XtraDB Cluster", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("mysql", "pxc-97-lts", "pxc-84-lts", "pxc-80"), rules{
+			rpmSrc(perconaSeriesRepos("mysql", `^pxc-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "pxc-97-lts", "pxc-84-lts", "pxc-80"), rules{
 				Anchor:   re(`^percona-xtradb-cluster-server$`),
 				With:     []string{"percona-xtradb-cluster-client", "percona-xtradb-cluster-shared"},
 				Optional: []string{"percona-xtradb-cluster-icu-data-files", "percona-xtradb-cluster-shared-compat"},
@@ -437,7 +437,7 @@ var products = []product{
 				With:   []string{"Percona-XtraDB-Cluster-client-{1}", "Percona-XtraDB-Cluster-shared-{1}"},
 				Extras: map[string][]string{"garbd": {"Percona-XtraDB-Cluster-garbd-{1}"}},
 			}),
-			debSrc(perconaRepos("", "pxc-97-lts", "pxc-84-lts", "pxc-80"), rules{
+			debSrc(perconaSeriesRepos("", `^pxc-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "pxc-97-lts", "pxc-84-lts", "pxc-80"), rules{
 				Anchor: re(`^percona-xtradb-cluster-server$`),
 				With:   []string{"percona-xtradb-cluster-client", "percona-xtradb-cluster-common"},
 				Extras: map[string][]string{"garbd": {"percona-xtradb-cluster-garbd"}},
@@ -447,7 +447,7 @@ var products = []product{
 	{
 		Keyword: "percona-server-mongodb", Display: "Percona Server for MongoDB", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
+			rpmSrc(perconaSeriesRepos("", `^psmdb-([4-9]|\d\d)\d$`, "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
 				Anchor:   re(`^percona-server-mongodb-server$`),
 				With:     []string{"percona-server-mongodb-mongos"},
 				Optional: []string{"percona-server-mongodb", "percona-server-mongodb-shell"},
@@ -464,7 +464,7 @@ var products = []product{
 				Optional: []string{"Percona-Server-MongoDB{1}", "Percona-Server-MongoDB{1}-shell"},
 				Nearest:  []string{"Percona-Server-MongoDB{1}-tools"},
 			}),
-			debSrc(perconaRepos("", "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
+			debSrc(perconaSeriesRepos("", `^psmdb-([4-9]|\d\d)\d$`, "psmdb-83", "psmdb-80", "psmdb-70", "psmdb-60", "psmdb-50", "psmdb-44", "psmdb-42", "psmdb-40"), rules{
 				Anchor:   re(`^percona-server-mongodb-server$`),
 				With:     []string{"percona-server-mongodb-mongos"},
 				Optional: []string{"percona-server-mongodb", "percona-server-mongodb-shell"},
@@ -497,11 +497,11 @@ var products = []product{
 	{
 		Keyword: "percona-postgresql", Display: "Percona Distribution for PostgreSQL", Series: pgSeries,
 		Sources: []source{
-			rpmSrc(perconaRepos("postgresql", "ppg-19", "ppg-18", "ppg-17", "ppg-16", "ppg-15", "ppg-14", "ppg-13", "ppg-12", "ppg-11"), rules{
+			rpmSrc(perconaSeriesRepos("postgresql", `^ppg-\d+$`, "ppg-19", "ppg-18", "ppg-17", "ppg-16", "ppg-15", "ppg-14", "ppg-13", "ppg-12", "ppg-11"), rules{
 				Anchor: re(`^percona-postgresql(\d+)-server$`),
 				With:   []string{"percona-postgresql{1}", "percona-postgresql{1}-libs", "percona-postgresql{1}-contrib"},
 			}),
-			debSrc(perconaRepos("", "ppg-19", "ppg-18", "ppg-17", "ppg-16", "ppg-15", "ppg-14", "ppg-13", "ppg-12", "ppg-11"), rules{
+			debSrc(perconaSeriesRepos("", `^ppg-\d+$`, "ppg-19", "ppg-18", "ppg-17", "ppg-16", "ppg-15", "ppg-14", "ppg-13", "ppg-12", "ppg-11"), rules{
 				Anchor: re(`^percona-postgresql-(\d+)$`),
 				With:   []string{"percona-postgresql-client-{1}"},
 				Latest: []string{"percona-postgresql-common", "percona-postgresql-client-common"},
@@ -581,8 +581,8 @@ var products = []product{
 		Sources: []source{
 			// percona-xtrabackup with no suffix is 2.2 and 2.3, in the
 			// original "percona" repository.
-			rpmSrc(perconaRepos("", "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24", "percona"), rules{Anchor: re(`^percona-xtrabackup(-\d+)?$`)}),
-			debSrc(perconaRepos("", "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24"), rules{Anchor: re(`^percona-xtrabackup-(\d+)$`)}),
+			rpmSrc(perconaSeriesRepos("", `^pxb-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24", "percona"), rules{Anchor: re(`^percona-xtrabackup(-\d+)?$`)}),
+			debSrc(perconaSeriesRepos("", `^pxb-(\d{2,3}-lts|\d{1,2}x-innovation)$`, "pxb-97-lts", "pxb-84-lts", "pxb-8x-innovation", "pxb-80", "pxb-24"), rules{Anchor: re(`^percona-xtrabackup-(\d+)$`)}),
 		},
 	},
 	{
@@ -604,11 +604,11 @@ var products = []product{
 	{
 		Keyword: "percona-orchestrator", Display: "Percona Orchestrator", Series: seriesN(1),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "pdps-8.0", "pdps-84-lts", "pdps-97-lts"), rules{
+			rpmSrc(perconaSeriesRepos("", `^pdps-\d\d-lts$`, "pdps-8.0", "pdps-84-lts", "pdps-97-lts"), rules{
 				Anchor: re(`^percona-orchestrator$`),
 				With:   []string{"percona-orchestrator-cli", "percona-orchestrator-client"},
 			}),
-			debSrc(perconaRepos("", "pdps-8.0", "pdps-84-lts", "pdps-97-lts"), rules{
+			debSrc(perconaSeriesRepos("", `^pdps-\d\d-lts$`, "pdps-8.0", "pdps-84-lts", "pdps-97-lts"), rules{
 				Anchor: re(`^percona-orchestrator$`),
 				With:   []string{"percona-orchestrator-cli", "percona-orchestrator-client"},
 			}),
@@ -617,8 +617,8 @@ var products = []product{
 	{
 		Keyword: "percona-haproxy", Display: "Percona HAProxy", Series: seriesN(2),
 		Sources: []source{
-			rpmSrc(perconaRepos("", "pdpxc-97-lts", "pdpxc-84-lts", "pdpxc-8.0"), rules{Anchor: re(`^percona-haproxy$`)}),
-			debSrc(perconaRepos("", "pdpxc-97-lts", "pdpxc-84-lts", "pdpxc-8.0"), rules{Anchor: re(`^percona-haproxy$`)}),
+			rpmSrc(perconaSeriesRepos("", `^pdpxc-\d\d-lts$`, "pdpxc-97-lts", "pdpxc-84-lts", "pdpxc-8.0"), rules{Anchor: re(`^percona-haproxy$`)}),
+			debSrc(perconaSeriesRepos("", `^pdpxc-\d\d-lts$`, "pdpxc-97-lts", "pdpxc-84-lts", "pdpxc-8.0"), rules{Anchor: re(`^percona-haproxy$`)}),
 		},
 	},
 	{

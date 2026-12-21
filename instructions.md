@@ -667,9 +667,13 @@ $ dblaunch deploy ps:8.4 node1 ps:8.4,master=node0
 $ dblaunch deploy --keep node2 ps:8.4,master=node0
 ```
 
-### Caches
+### Images and caches
 
-Repeat deploys are fast because installs are image layers, keyed by what they contain. A new combination builds a new layer once. `dblaunch destroy --remove-cache` removes dbLaunch's images and download caches; `--dry-run` shows what it would remove.
+Repeat deploys are fast because installs are image layers, tagged by a hash of what they contain. A new combination builds its image once.
+
+1. **Prebuilt images.** A nightly job publishes the images of common combinations (`internal/corpus/prebuilt.txt`) to `ghcr.io/zelmario/dblaunch`, for x86_64 and arm64. Before building an image, dbLaunch pulls it when it is published: a first `ps:8.4` deploy downloads one image instead of installing packages. The tags hash the exact package versions, so they match when your catalogue is the night's one: run `dblaunch update`. `DBLAUNCH_IMAGE_REGISTRY=off` turns pulling off, and another value names your own registry.
+2. **Build ahead.** `dblaunch images build <deploy arguments>` builds the images a deploy needs without creating containers. Run it before a session or a demo, and the deploys during it take seconds.
+3. **Clean up.** `dblaunch destroy --remove-cache` removes dbLaunch's images and download caches; `--dry-run` shows what it would remove.
 
 ## Injecting faults (chaos)
 
@@ -743,6 +747,19 @@ $ dblaunch versions <keyword>       # what can be deployed
 
 Unknown keywords and options come with a "did you mean" suggestion.
 
+### Check the host first
+
+`dblaunch doctor` checks what deploys depend on before one fails half way: Docker access, free disk where Docker keeps images, the inotify limits k3d needs, the nfsd module, access to the vendor repositories and registries, the age of the version catalogue, and whether a newer dblaunch exists. Each problem comes with the command that fixes it:
+
+```
+$ dblaunch doctor
+ok    Docker                Ubuntu 24.04.3 LTS 29.9.1, cgroup v2 (systemd driver), 20 CPUs, 31 GB memory
+warn  Disk                  23 GB free in /var/lib/docker
+                            fix: a new combination needs up to 3 GB and a k3d cluster several GB: dblaunch destroy --remove-cache --dry-run shows what dbLaunch can free
+ok    Catalogue             generated 2026-12-21, 0 days ago
+Output omitted
+```
+
 ### Common problems
 
 1. **"permission denied" on the Docker socket (exit 2).** Add your user to the `docker` group and log in again.
@@ -750,7 +767,8 @@ Unknown keywords and options come with a "did you mean" suggestion.
 3. **A deploy failed (exit 4).** The failing step prints its output. Run it again with `--verbose` to see every step. `dblaunch exec nodeN` lets you look at the node, and `journalctl -u <service>` shows the service log.
 4. **The first deploy of a combination is slow.** It builds an image: package downloads dominate. Later deploys reuse it. The status line shows what is running.
 5. **You cannot reach a node address from the host.** On Docker Desktop (macOS, Windows, WSL), node addresses work between nodes but not from the host. Use `dblaunch exec`, or publish a port with `expose=` (`port=` for PMM). The deploy summary says when this applies.
-6. **k3d deploys fail to pull images.** Large images over a slow link time out. `k3d:registry-cache=URL` points k3d at a registry mirror.
+6. **k3d pods fail with "too many open files".** Raise the inotify limits: `sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`. `dblaunch doctor` says when they are low.
+7. **k3d deploys fail to pull images.** Large images over a slow link time out. `k3d:registry-cache=URL` points k3d at a registry mirror.
 
 ## Where to go next
 

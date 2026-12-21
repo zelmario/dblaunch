@@ -1,0 +1,57 @@
+name: Prebuilt images
+
+# After the nightly catalogue, build the node images of the common
+# combinations (internal/corpus/prebuilt.txt) and publish them to ghcr.io.
+# A deploy pulls a published image instead of installing packages.
+on:
+  workflow_run:
+    workflows: ["Version catalogue"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: images
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build -o dblaunch ./cmd/dblaunch
+      # Tags hash the package versions: build from the catalogue users get
+      # with dblaunch update.
+      - run: ./dblaunch update
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        run: |
+          failed=0
+          while read -r line; do
+            case "$line" in ''|'#'*) continue ;; esac
+            echo "::group::$line"
+            # shellcheck disable=SC2086
+            ./dblaunch images build --push $line || { echo "::warning::$line failed"; failed=$((failed+1)); }
+            # Node images take 1 to 3 GB each; keep the bases for the next line.
+            docker images --format '{{.Repository}}:{{.Tag}}' | grep '^dblaunch/node:' | xargs -r docker rmi >/dev/null 2>&1 || true
+            docker builder prune -af >/dev/null 2>&1 || true
+            echo "::endgroup::"
+          done < internal/corpus/prebuilt.txt
+          df -h /
+          [ "$failed" = 0 ]

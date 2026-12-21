@@ -1,0 +1,29 @@
+# Combinations the nightly images job builds and publishes to ghcr.io, one
+# deploy per line (.github/workflows/images.yml). Each line gives its OS node
+# images; a deploy that needs the same images pulls them instead of
+# installing packages. Image tags hash the exact package versions, so they
+# match deploys that use the same version catalogue: run dblaunch update.
+ps
+ps:8.4
+ps:8.0
+ps:8.4 pxb
+ps:8.4 node1 percona-proxysql:master=node0
+pxc:8.4
+pxc:8.0
+mysql:8.4
+mysql:8.0
+mariadb:11.4
+pg
+pg:17
+pg:16
+pg:17 pgbackrest
+ppg:17
+ppg:17 patroni pgbackrest
+psmdb:8.0
+psmdb:7.0
+psmdb:8.0 pbm
+mongodb:8.0
+alisql
+os:jammy ps:8.4
+os:jammy pg:17
+os:jammy psmdb:8.0
