@@ -31,6 +31,9 @@ const (
 	Succeeded Status = "succeeded"
 	Failed    Status = "failed"
 	Skipped   Status = "skipped" // a dependency failed
+	// Progress is not a change of status: a running step says what it is
+	// doing (a package download, a layer pull) in Detail.
+	Progress Status = "progress"
 )
 
 // Event reports a step changing status. Events are the progress stream of
@@ -42,6 +45,17 @@ type Event struct {
 	Status   Status        `json:"status"`
 	Duration time.Duration `json:"duration_ns,omitempty"`
 	Error    string        `json:"error,omitempty"`
+	Detail   string        `json:"detail,omitempty"`
+}
+
+type reporterKey struct{}
+
+// Report tells what a running step is doing, for the progress display. It
+// does nothing outside a step. Reports come at most once a second.
+func Report(ctx context.Context, detail string) {
+	if f, ok := ctx.Value(reporterKey{}).(func(string)); ok {
+		f(detail)
+	}
 }
 
 // Result of one step.
@@ -185,6 +199,20 @@ func (g *Graph) Run(ctx context.Context, parallel int, events func(Event)) ([]Re
 		if s.Timeout > 0 {
 			sctx, cancel = context.WithTimeout(ctx, s.Timeout)
 		}
+		var (
+			rmu  sync.Mutex
+			last time.Time
+			prev string
+		)
+		sctx = context.WithValue(sctx, reporterKey{}, func(d string) {
+			rmu.Lock()
+			defer rmu.Unlock()
+			if d == prev || time.Since(last) < time.Second {
+				return
+			}
+			prev, last = d, time.Now()
+			events(Event{Time: last, Step: s.ID, Node: s.Node, Status: Progress, Detail: d})
+		})
 		t0 := time.Now()
 		err := s.Run(sctx)
 		if cancel != nil {

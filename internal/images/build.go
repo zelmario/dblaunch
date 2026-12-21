@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/zelmario/dblaunch/internal/engine"
 )
 
 // Exists reports whether an image tag is present locally.
@@ -26,7 +29,10 @@ func Build(ctx context.Context, tag, dockerfile string, log *bytes.Buffer) error
 	cmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=1")
 	cmd.Stdin = strings.NewReader(dockerfile)
 	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
+	lw := &lineWriter{fn: buildReporter(ctx)}
+	w := io.MultiWriter(&out, lw)
+	cmd.Stdout, cmd.Stderr = w, w
+	engine.Report(ctx, "building the image")
 	err := cmd.Run()
 	if log != nil {
 		log.Write(out.Bytes())

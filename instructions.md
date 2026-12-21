@@ -619,17 +619,23 @@ A node with `docker-image` cannot run other keywords, because the image is the n
 
 ## After the deploy: summary, info, exec, verify
 
-While a deploy runs, finished steps print as they end. A status line shows the steps still running and for how long, so a first image build never looks like a hang. Without a terminal (CI, a pipe), the same status prints every 30 s.
+While a deploy runs, finished steps print as they end. A status line shows the steps still running, for how long, and what they do: the package being downloaded (`(69/72): percona-postgresql16-libs-16.16 559 kB/s`) or the layers of a prebuilt image. A first image build never looks like a hang. Without a terminal (CI, a pipe), the same status prints every 30 s.
 
-When the deploy ends, dbLaunch prints a summary of every node:
+When the deploy ends, dbLaunch prints how to get into every node:
 
 ```
-node0 (el8, 192.168.208.4): percona-server 8.0.46-37
-  MySQL          192.168.208.4:3306          root / verysecretpassword1^; dblaunch exec node0 -- mysql
+node0 (el9, 192.168.240.2): percona-server-mongodb 8.0.40-17
+  To connect to MongoDB:          dblaunch exec node0 -- mongosh
+  MongoDB:                        192.168.240.2:27017, user dba, password secret, authentication database admin
+  To open a shell on the node:    dblaunch exec node0
 
-node2 (image, 192.168.208.2): minio
-  MinIO S3       https://192.168.208.2:9000  UIdgE4sXPBTcBB4eEawU / 7UdlDzBF769dbIOMVILV; bucket backup
-  MinIO console  http://192.168.208.2:9090   UIdgE4sXPBTcBB4eEawU / 7UdlDzBF769dbIOMVILV
+node1 (el9, 192.168.240.3): percona-server-mongodb 8.0.40-17
+  To connect to MongoDB:          dblaunch exec node1 -- mongosh
+  MongoDB:                        192.168.240.3:27017, user dba, password secret, authentication database admin
+  To open a shell on the node:    dblaunch exec node1
+
+Replica set rs0 (node0, node1)
+  To connect to the replica set:  dblaunch exec node0 -- mongosh 'mongodb://dba:secret@192.168.240.2:27017,192.168.240.3:27017/?replicaSet=rs0&authSource=admin'
 ```
 
 `dblaunch info` prints it again, and `dblaunch --json info` returns it as JSON.

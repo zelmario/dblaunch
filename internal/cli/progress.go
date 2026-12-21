@@ -27,6 +27,7 @@ type progress struct {
 
 	mu      sync.Mutex
 	running map[string]time.Time
+	detail  map[string]string // what a running step last said it does
 	done    int
 	shown   bool // a status line is on screen
 	frame   int
@@ -36,7 +37,7 @@ type progress struct {
 
 func newProgress(w io.Writer, verbose bool) *progress {
 	p := &progress{w: w, verbose: verbose, heartbeat: 30 * time.Second, t0: time.Now(),
-		running: map[string]time.Time{}, stop: make(chan struct{}), stopped: make(chan struct{})}
+		running: map[string]time.Time{}, detail: map[string]string{}, stop: make(chan struct{}), stopped: make(chan struct{})}
 	if f, ok := w.(*os.File); ok && term.IsTerminal(int(f.Fd())) && os.Getenv("TERM") != "dumb" {
 		p.tty = true
 	}
@@ -49,7 +50,14 @@ func (p *progress) Event(e engine.Event) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	el := time.Since(p.t0).Seconds()
+	if e.Status != engine.Running && e.Status != engine.Progress {
+		delete(p.detail, e.Step)
+	}
 	switch e.Status {
+	case engine.Progress:
+		if _, ok := p.running[e.Step]; ok {
+			p.detail[e.Step] = e.Detail
+		}
 	case engine.Running:
 		p.running[e.Step] = e.Time
 		if p.verbose {
@@ -106,7 +114,11 @@ func (p *progress) status(width int) string {
 	})
 	var parts []string
 	for _, x := range rs {
-		parts = append(parts, fmt.Sprintf("%s %s", x.step, fmtDur(x.d)))
+		part := fmt.Sprintf("%s %s", x.step, fmtDur(x.d))
+		if d := p.detail[x.step]; d != "" {
+			part += " (" + d + ")"
+		}
+		parts = append(parts, part)
 	}
 	head := fmt.Sprintf("%6.1fs  %d done, running: ", time.Since(p.t0).Seconds(), p.done)
 	out := head

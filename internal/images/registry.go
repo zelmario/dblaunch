@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/zelmario/dblaunch/internal/engine"
 )
 
 // Prebuilt images. Every image tag is a hash of its Dockerfile, so an image
@@ -81,7 +83,16 @@ func pull(ctx context.Context, tag string) bool {
 	if ref == "" {
 		return false
 	}
-	if exec.CommandContext(ctx, "docker", "pull", "-q", ref).Run() != nil {
+	// Ask first: a missing image answers in a second, and a published one
+	// gets a download line in the progress display.
+	if exec.CommandContext(ctx, "docker", "manifest", "inspect", ref).Run() != nil {
+		return false
+	}
+	engine.Report(ctx, "downloading the prebuilt image "+ref)
+	cmd := exec.CommandContext(ctx, "docker", "pull", ref)
+	lw := &lineWriter{fn: pullReporter(ctx)}
+	cmd.Stdout, cmd.Stderr = lw, lw
+	if cmd.Run() != nil {
 		return false
 	}
 	if exec.CommandContext(ctx, "docker", "tag", ref, tag).Run() != nil {

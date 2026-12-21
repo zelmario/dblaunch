@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +32,16 @@ type Summary struct {
 	// HostReachable is false when container addresses cannot be reached
 	// from this host (Docker Desktop): only published ports can.
 	HostReachable bool `json:"host_reachable"`
+	// ReplicaSets are the MongoDB replica sets, with the connection string
+	// that reaches all their members.
+	ReplicaSets []ReplicaSetSummary `json:"replica_sets,omitempty"`
+}
+
+// ReplicaSetSummary is one MongoDB replica set of a Summary.
+type ReplicaSetSummary struct {
+	Name  string   `json:"name"`
+	Nodes []string `json:"nodes"`
+	URI   string   `json:"uri"`
 }
 
 // NodeSummary is one node of a Summary.
@@ -89,6 +100,7 @@ summary when it finishes.`,
 
 func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Summary {
 	sum := &Summary{Namespace: ns.Namespace, Deployed: ns.Deployed, Command: ns.Command, HostReachable: hostReachable(ctx)}
+	members := map[string][]rsMember{}
 	for _, n := range ns.Plan.Nodes {
 		ctr := s.Container(n.Name)
 		node := NodeSummary{Node: n.Name, Provider: n.Provider, OS: n.OS}
@@ -123,11 +135,41 @@ func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Sum
 				}
 			}
 			node.Components = append(node.Components, cs)
+			if rs := c.Get("replica-set"); rs != "" {
+				for _, e := range cs.Endpoints {
+					if e.Name == "MongoDB" && node.IP != "" {
+						members[rs] = append(members[rs], rsMember{n.Name, net.JoinHostPort(node.IP, strconv.Itoa(e.Port)), e.User, e.Password})
+					}
+				}
+			}
 		}
 		sum.Nodes = append(sum.Nodes, node)
 	}
+	var names []string
+	for rs := range members {
+		names = append(names, rs)
+	}
+	sort.Strings(names)
+	for _, rs := range names {
+		m := members[rs]
+		r := ReplicaSetSummary{Name: rs}
+		var hosts []string
+		for _, x := range m {
+			r.Nodes = append(r.Nodes, x.node)
+			hosts = append(hosts, x.addr)
+		}
+		u := url.URL{Scheme: "mongodb", Host: strings.Join(hosts, ","), Path: "/",
+			RawQuery: "replicaSet=" + url.QueryEscape(rs) + "&authSource=admin"}
+		if m[0].user != "" {
+			u.User = url.UserPassword(m[0].user, m[0].pass)
+		}
+		r.URI = u.String()
+		sum.ReplicaSets = append(sum.ReplicaSets, r)
+	}
 	return sum
 }
+
+type rsMember struct{ node, addr, user, pass string }
 
 func address(e recipes.Endpoint, host string, port int) string {
 	hp := net.JoinHostPort(host, strconv.Itoa(port))
@@ -183,13 +225,16 @@ func hostReachable(ctx context.Context) bool {
 	return err != nil || !strings.Contains(out, "Docker Desktop")
 }
 
+// printSummary prints, per node, how to get in: the command that opens a
+// client, where the service listens with its login, and the node shell.
 func printSummary(w io.Writer, sum *Summary) {
 	fmt.Fprintf(w, "\nNamespace %s, deployed %s\n", sum.Namespace, sum.Deployed.Local().Format("2006-01-02 15:04"))
 	nodes := append([]NodeSummary(nil), sum.Nodes...)
 	sort.SliceStable(nodes, func(i, j int) bool { return nodeOrder(nodes[i].Node) < nodeOrder(nodes[j].Node) })
-	// One table for every node, so columns line up across nodes; a row
-	// with only a first cell is a node heading.
-	var rows [][3]string
+	// One table for every node, so values line up across nodes; a row
+	// without a value is a heading.
+	var rows [][2]string
+	row := func(label, value string) { rows = append(rows, [2]string{"  " + label + ":", value}) }
 	for _, n := range nodes {
 		if len(n.Components) == 0 {
 			continue
@@ -212,76 +257,97 @@ func printSummary(w io.Writer, sum *Summary) {
 		if n.State != "" && n.State != "running" {
 			head += ", " + strings.ToUpper(n.State)
 		}
-		rows = append(rows, [3]string{head + "): " + strings.Join(kws, ", ")})
-		if n.Kubeconfig != "" {
-			rows = append(rows, [3]string{"  kubeconfig", n.Kubeconfig, "dblaunch shell " + n.Node})
-		}
+		rows = append(rows, [2]string{head + "): " + strings.Join(kws, ", ")})
 		for _, c := range n.Components {
 			for _, e := range c.Endpoints {
+				if e.Client != "" {
+					label := "To connect to " + e.Name
+					if e.Port == 0 || e.Scheme != "" {
+						label = strings.TrimSuffix(e.Name, " REST API") + " status"
+					}
+					row(label, "dblaunch exec "+n.Node+" -- "+e.Client)
+				}
+				var info []string
 				addr := e.Address
 				if e.Host != "" {
-					if addr != "" && sum.HostReachable {
-						addr += ", "
+					if addr == "" || !sum.HostReachable {
+						addr = e.Host + " from this host"
 					} else {
-						addr = ""
+						addr += ", " + e.Host + " from this host"
 					}
-					addr += e.Host + " from this host"
 				}
-				var extra []string
+				if addr != "" {
+					info = append(info, addr)
+				}
 				if e.User != "" || e.Password != "" {
-					extra = append(extra, login(e.User, e.Password))
+					info = append(info, login(e.User, e.Password))
 				}
 				if e.Note != "" {
-					extra = append(extra, e.Note)
+					info = append(info, e.Note)
 				}
-				if e.Client != "" {
-					extra = append(extra, "dblaunch exec "+n.Node+" -- "+e.Client)
+				if len(info) > 0 {
+					row(e.Name, strings.Join(info, ", "))
 				}
-				rows = append(rows, [3]string{"  " + e.Name, addr, strings.Join(extra, "; ")})
 			}
 			for _, l := range c.Logins {
+				if l.Client != "" {
+					row("To connect to "+l.Name, l.Client)
+				}
 				where := l.Namespace
 				if l.Service != "" {
-					where = l.Service + " in " + l.Namespace
+					where = l.Service + " in namespace " + l.Namespace
 				}
-				line := ""
 				if l.User != "" || l.Password != "" {
-					line = login(l.User, l.Password)
+					where += ", " + login(l.User, l.Password)
 				}
-				rows = append(rows, [3]string{"  " + l.Name, where, line})
-				if l.Client != "" {
-					rows = append(rows, [3]string{"", "", l.Client})
-				}
+				row(l.Name, where)
 			}
 		}
-	}
-	w0, w1 := 0, 0
-	for _, r := range rows {
-		if r[1] == "" && r[2] == "" {
-			continue
+		if n.Kubeconfig != "" {
+			row("Kubeconfig", n.Kubeconfig)
+			row("To use kubectl", "dblaunch shell "+n.Node)
+		} else if n.Container != "" {
+			row("To open a shell on the node", "dblaunch exec "+n.Node)
 		}
-		w0, w1 = max(w0, runeLen(r[0])), max(w1, runeLen(r[1]))
+	}
+	for _, r := range sum.ReplicaSets {
+		rows = append(rows, [2]string{"Replica set " + r.Name + " (" + strings.Join(r.Nodes, ", ") + ")"})
+		row("To connect to the replica set", "dblaunch exec "+r.Nodes[0]+" -- mongosh "+shellQuote(r.URI))
+	}
+	w0 := 0
+	for _, r := range rows {
+		if r[1] != "" {
+			w0 = max(w0, runeLen(r[0]))
+		}
 	}
 	for _, r := range rows {
-		if r[1] == "" && r[2] == "" {
+		if r[1] == "" {
 			fmt.Fprintf(w, "\n%s\n", r[0])
 			continue
 		}
-		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %-*s  %s", w0, r[0], w1, r[1], r[2]), " "))
+		fmt.Fprintf(w, "%-*s  %s\n", w0, r[0], r[1])
 	}
 	if !sum.HostReachable {
 		fmt.Fprintln(w, "\nDocker Desktop: node addresses are reachable from other nodes, not from this host.\nUse dblaunch exec, or publish a port with expose= (pmm takes port=).")
 	}
 }
 
+// shellQuote quotes s for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:@%+=,", r) }) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 func login(user, pass string) string {
-	if user == "" {
+	switch {
+	case user == "":
 		return "password " + pass
+	case pass == "":
+		return "user " + user
 	}
-	if pass == "" {
-		return user
-	}
-	return user + " / " + pass
+	return "user " + user + ", password " + pass
 }
 
 func nodeOrder(name string) int {
