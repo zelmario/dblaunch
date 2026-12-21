@@ -47,6 +47,21 @@ A deploy that exits 0 is not proof that the environment works. dbLaunch's `verif
 
 anydbver has no such check, so its environments were checked by hand once, on the sharded cluster. The three shards were listed through mongos and a PBM backup reached MinIO. PMM was half set up: in that deploy, one node had no MongoDB service registered because of the race above.
 
+## Kubernetes operators
+
+An operator deploy mostly waits for the operator: it creates the StatefulSet pods one at a time, and each must be Ready before the next starts. Both tools run the same operator, so the gap is small next to the OS nodes above.
+
+Measured on 2026-12-21 on the same box, `k3d cert-manager k8s-minio k8s-psmdb:1.23.1,replicas=3`, images already pulled by an earlier run. The operator's default custom resource is a sharded cluster: one shard, three config servers and three mongos.
+
+| Topology | anydbver | dbLaunch |
+|---|---|---|
+| PSMDB operator, 1 shard (operator default) | 294.5 s | 203.3 s |
+| PSMDB operator, `shards=2` | not offered | 201.0 s |
+
+The second shard costs nothing because the operator starts the shards' pods in parallel. In both tools, about 60% of the time is the pods starting one after another: 13 pods from 47 s to 169 s in dbLaunch.
+
+An earlier matrix run took 1001.5 s for `shards=2`. That run pulled every image for the first time through the registry mirrors, two hours before the mirrors were moved to HTTP/1.1. In the same run, CloudNativePG timed out because its registry reset HTTP/2 streams mid-layer. The same topology with the mirrors filled takes 201 s.
+
 ## Running it again
 
 The harness needs both tools on the same machine:
