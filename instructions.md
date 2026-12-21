@@ -684,7 +684,7 @@ $ dblaunch deploy --keep node2 ps:8.4,master=node0
 
 ### Images and caches
 
-Repeat deploys are fast because installs are image layers, tagged by a hash of what they contain. A new combination builds its image once.
+Repeat deploys are fast because installs are images, tagged by a hash of what they contain. A node image is a chain with one image per component, in the order you wrote them: `psmdb:8.0 pmm-client` is the `psmdb:8.0` image with pmm-client installed on top. A new combination builds only the components that are new to this host.
 
 1. **Prebuilt images.** A nightly job publishes the images of common combinations (`internal/corpus/prebuilt.txt`) to `ghcr.io/zelmario/dblaunch`, for x86_64 and arm64. Before building an image, dbLaunch pulls it when it is published: a first `ps:8.4` deploy downloads one image instead of installing packages. The tags hash the exact package versions, so they match when your catalogue is the night's one: run `dblaunch update`. `DBLAUNCH_IMAGE_REGISTRY=off` turns pulling off, and another value names your own registry.
 2. **Build ahead.** `dblaunch images build <deploy arguments>` builds the images a deploy needs without creating containers. Run it before a session or a demo, and the deploys during it take seconds.
