@@ -66,11 +66,11 @@ func Access(ctx context.Context, kc string, c *plan.Component) []Login {
 		}
 		return []Login{l}
 	case "k8s-minio":
-		scheme := "https"
+		svc := "https://minio-service:443"
 		if !MinIOTLS(c) {
-			scheme = "http"
+			svc = "http://minio-service:9000"
 		}
-		return []Login{{Name: "MinIO S3 (" + scheme + ")", Namespace: "default", Service: "minio-service:9000",
+		return []Login{{Name: "MinIO S3, bucket " + MinIOBucket, Namespace: "default", Service: svc,
 			User: MinIOAccess, Password: MinIOSecret}}
 	case "k8s-pmm":
 		return []Login{{Name: "PMM", Namespace: "monitoring", Service: "monitoring-service:443", User: "admin", Password: PMMPassword}}

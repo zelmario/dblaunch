@@ -70,7 +70,7 @@ The commands are anydbver's. A few examples:
 ```
 $ dblaunch deploy pxc:8.0,clustercheck node1 pxc:8.0,master=node0,galera,clustercheck node2 pxc:8.0,master=node0,galera,clustercheck node3 haproxy-galera:node0,node1,node2
 $ dblaunch -n ticket123 deploy minio:docker-image node1 psmdb:8.0,replica-set=rs0 pbm:s3=node0/backup
-$ dblaunch --fast deploy pg node1 pg:master=node0
+$ dblaunch deploy --fast pg node1 pg:master=node0
 $ dblaunch exec node1
 $ dblaunch destroy
 ```
