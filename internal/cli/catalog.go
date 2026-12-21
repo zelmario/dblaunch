@@ -338,6 +338,9 @@ func versionsOverview(g *globals, cat *catalog.Catalog, osName, arch string) err
 	return nil
 }
 
+// InstallScriptURL installs or updates the dblaunch binary.
+const InstallScriptURL = "https://raw.githubusercontent.com/zelmario/dblaunch/main/install.sh"
+
 // LatestReleaseURL answers with the newest dblaunch release.
 const LatestReleaseURL = "https://api.github.com/repos/zelmario/dblaunch/releases/latest"
 
@@ -352,7 +355,8 @@ func noteNewRelease(ctx context.Context, g *globals) {
 	if err != nil || !newerVersion(tag, Version) {
 		return
 	}
-	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\n", strings.TrimPrefix(tag, "v"), strings.TrimPrefix(Version, "v"), url)
+	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\nUpdate dblaunch itself with:\n  curl -fsSL %s | sh\n",
+		strings.TrimPrefix(tag, "v"), strings.TrimPrefix(Version, "v"), url, InstallScriptURL)
 }
 
 // latestRelease returns the tag and page of the newest dblaunch release.

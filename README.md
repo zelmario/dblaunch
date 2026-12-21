@@ -61,7 +61,7 @@ $ dblaunch update
 Version catalogue updated: 18 products, 23667 releases, generated 2026-12-21 03:21 UTC.
 ```
 
-A new patch release, such as PSMDB 8.0.17 next to 8.0.16, reaches you with `dblaunch update`, no new binary needed. A new series, a new keyword or a fix needs a new dbLaunch release. `dblaunch update` tells you when one exists. Install it with the same command as above.
+A new patch release, such as PSMDB 8.0.17 next to 8.0.16, reaches you with `dblaunch update`, no new binary needed. A new series, a new keyword or a fix needs a new dbLaunch release. `dblaunch update` tells you when one exists and prints the command that installs it, the same as above. `dblaunch update` itself never replaces the binary.
 
 ## Commands
 
