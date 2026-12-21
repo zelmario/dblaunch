@@ -136,3 +136,7 @@ $ git push origin v0.1.0
 `.github/workflows/release.yml` embeds the newest published catalogue, runs the tests and runs [GoReleaser](https://goreleaser.com), which publishes the archives, `checksums.txt`, `install.sh` and the skill. The nightly catalogue lives in the release tagged `catalog`, which never becomes the latest release.
 
 Bug reports and contributions are welcome: open an issue or a pull request at [github.com/zelmario/dblaunch](https://github.com/zelmario/dblaunch).
+
+## License
+
+dbLaunch is licensed under the [Apache License 2.0](LICENSE).
