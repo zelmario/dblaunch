@@ -1,4 +1,10 @@
+<p align="center"><img src="docs/images/header.jpg" alt="dbLaunch: instant test database environments" width="100%"></p>
+
 # dbLaunch
+
+[![CI](https://github.com/zelmario/dblaunch/actions/workflows/ci.yml/badge.svg)](https://github.com/zelmario/dblaunch/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/zelmario/dblaunch?sort=semver)](https://github.com/zelmario/dblaunch/releases/latest)
+[![Version catalogue](https://github.com/zelmario/dblaunch/actions/workflows/catalog.yml/badge.svg)](https://github.com/zelmario/dblaunch/actions/workflows/catalog.yml)
 
 Reproducing a support ticket usually means building the customer's topology first: a PXC cluster behind HAProxy, a sharded PSMDB cluster with PBM writing to MinIO, a Patroni cluster with pgBackRest. Doing that by hand takes an hour. Doing it with [anydbver](https://github.com/zelmario/anydbver) takes minutes per node, because every deploy runs Ansible and installs packages again.
 
@@ -29,14 +35,33 @@ Warm timings on a 20-core test box, from `docs/TIMINGS.md`:
 
 Against anydbver v0.1.58 on the same box, a second deploy of the same topology is 8 to 30 times faster. A 16-node sharded PSMDB cluster with PBM and PMM takes 329 s with anydbver and 34 s with dbLaunch. The method, the full table and what failed are in `docs/BENCHMARKS.md`.
 
-## Build
+## Install
 
-dbLaunch needs Go 1.22 or newer and Docker:
+dbLaunch needs Docker, and your user must be able to run `docker` without sudo. One command installs the latest release in `~/.local/bin`:
+
+```
+$ curl -fsSL https://raw.githubusercontent.com/zelmario/dblaunch/main/install.sh | sh
+$ dblaunch versions ps
+```
+
+The script picks the build for your OS and CPU and checks its SHA-256. Releases ship builds for Linux and macOS on x86_64 and arm64, and Windows zips, which are not tested yet. To install by hand, download `dblaunch_<OS>_<arch>.tar.gz` from the [releases page](https://github.com/zelmario/dblaunch/releases/latest) and put `dblaunch` in your `PATH`.
+
+To build from source, with Go 1.22 or newer:
 
 ```
 $ go build -o dblaunch ./cmd/dblaunch
-$ ./dblaunch versions ps
 ```
+
+## New database versions
+
+dbLaunch knows which versions exist from a version catalogue, read from the vendor repositories (Percona, PGDG, MariaDB, MongoDB, ClickHouse, GitHub releases). A GitHub Action regenerates it every night. Each binary carries the catalogue of the day it was built, and `dblaunch update` downloads the newest one:
+
+```
+$ dblaunch update
+Version catalogue updated: 18 products, 23667 releases, generated 2026-12-21 03:21 UTC.
+```
+
+A new patch release, such as PSMDB 8.0.17 next to 8.0.16, reaches you with `dblaunch update`, no new binary needed. A new series, a new keyword or a fix needs a new dbLaunch release. `dblaunch update` tells you when one exists. Install it with the same command as above.
 
 ## Commands
 
@@ -64,13 +89,19 @@ $ dblaunch playbook
 Agents are first-class users:
 
 - `--json` on every command prints machine-readable output and structured errors.
+- `dblaunch plan` validates a deploy and shows what it would create, without creating anything.
+- `dblaunch verify` proves the environment works, with the failing check named and exit code 4.
 - `dblaunch mcp` serves the Model Context Protocol on stdio, with the tools plan, deploy, verify, exec, list, destroy, versions and keywords.
 
-To use it from Claude Code:
+To use it from [Claude Code](https://claude.com/claude-code), add the MCP server, the skill, or both:
 
 ```
-$ claude mcp add dblaunch -- /path/to/dblaunch mcp
+$ claude mcp add dblaunch -- dblaunch mcp
+$ mkdir -p ~/.claude/skills
+$ curl -fsSL https://github.com/zelmario/dblaunch/releases/latest/download/dblaunch-skill.tar.gz | tar -xz -C ~/.claude/skills
 ```
+
+The skill (`skill/dblaunch/SKILL.md`) tells the agent the syntax, the defaults, the plan-deploy-verify workflow and the exit codes.
 
 ## Tests
 
@@ -86,10 +117,22 @@ $ dblaunch -n corpus test all --skip-os el7
 
 ## Documentation
 
+- `docs/CATALOG.md`: how the version catalogue is built from the vendor repositories, and how to regenerate it.
 - `docs/CONTRACT.md`: what dbLaunch keeps from anydbver (syntax, meaning, exit codes) and what each deploy must deliver.
 - `docs/TIMINGS.md`: measured deploy times.
 - `docs/BENCHMARKS.md`: dbLaunch against anydbver on the same machine, with the method and the failures.
 - `docs/ANYDBVER_ISSUES.md`: anydbver bugs that dbLaunch does not carry over, written for the anydbver maintainers.
 - `docs/ANALYSIS.md`: the design and the decisions behind it.
 
-Bug reports and contributions are welcome.
+## Releasing
+
+Tag a version and push the tag:
+
+```
+$ git tag v0.1.0
+$ git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` embeds the newest published catalogue, runs the tests and runs [GoReleaser](https://goreleaser.com), which publishes the archives, `checksums.txt`, `install.sh` and the skill. The nightly catalogue lives in the release tagged `catalog`, which never becomes the latest release.
+
+Bug reports and contributions are welcome: open an issue or a pull request at [github.com/zelmario/dblaunch](https://github.com/zelmario/dblaunch).

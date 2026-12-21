@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -87,6 +89,7 @@ catalogue built into the binary.`,
 					return g.printJSON(map[string]any{"updated": false, "generated": current.Generated})
 				}
 				fmt.Fprintf(g.stdout, "The version catalogue is up to date (generated %s).\n", current.Generated.Format("2006-01-02 15:04 MST"))
+				noteNewRelease(cmd.Context(), g)
 				return nil
 			}
 			if err := os.MkdirAll(dataDir(), 0o755); err != nil {
@@ -101,6 +104,7 @@ catalogue built into the binary.`,
 			}
 			fmt.Fprintf(g.stdout, "Version catalogue updated: %d products, %d releases, generated %s.\n",
 				len(cat.Products), n, cat.Generated.Format("2006-01-02 15:04 MST"))
+			noteNewRelease(cmd.Context(), g)
 			return nil
 		},
 	}
@@ -217,4 +221,77 @@ func versionsCmd(g *globals) *cobra.Command {
 	c.Flags().BoolVar(&latest, "latest", false, "only the newest version of each series")
 	c.Flags().BoolVar(&all, "all", false, "every version, end of life included")
 	return c
+}
+
+// LatestReleaseURL answers with the newest dblaunch release.
+const LatestReleaseURL = "https://api.github.com/repos/zelmario/dblaunch/releases/latest"
+
+// noteNewRelease tells the user when a newer dblaunch build exists. The
+// catalogue brings new database versions; new keywords, options and fixes
+// need a new binary. Any failure is silent: update already did its job.
+func noteNewRelease(ctx context.Context, g *globals) {
+	if Version == "dev" || os.Getenv("DBLAUNCH_NO_RELEASE_CHECK") != "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, LatestReleaseURL, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	var rel struct {
+		Tag string `json:"tag_name"`
+		URL string `json:"html_url"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&rel) != nil {
+		return
+	}
+	if !newerVersion(rel.Tag, Version) {
+		return
+	}
+	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\n", strings.TrimPrefix(rel.Tag, "v"), strings.TrimPrefix(Version, "v"), rel.URL)
+}
+
+// newerVersion reports whether tag a is a later release than b. Both are
+// MAJOR.MINOR.PATCH, with or without a leading v; anything else is never newer.
+func newerVersion(a, b string) bool {
+	parse := func(v string) ([3]int, bool) {
+		var n [3]int
+		v = strings.TrimPrefix(v, "v")
+		if i := strings.IndexAny(v, "-+"); i >= 0 {
+			v = v[:i]
+		}
+		parts := strings.Split(v, ".")
+		if len(parts) != 3 {
+			return n, false
+		}
+		for i, p := range parts {
+			x, err := strconv.Atoi(p)
+			if err != nil {
+				return n, false
+			}
+			n[i] = x
+		}
+		return n, true
+	}
+	x, ok1 := parse(a)
+	y, ok2 := parse(b)
+	if !ok1 || !ok2 {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] > y[i]
+		}
+	}
+	return false
 }

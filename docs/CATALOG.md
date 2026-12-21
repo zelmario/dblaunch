@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="dbLaunch" width="320"></p>
+
 # Version catalogue
 
 A deploy such as `ps:8.4 node1 psmdb` must turn each keyword and version into one exact set of packages for the node's OS and architecture. anydbver reads that from its SQLite database. dbLaunch builds its own catalogue from the vendors' repository metadata, so it never depends on anydbver's data, and it can be rebuilt at any time to pick up new releases.

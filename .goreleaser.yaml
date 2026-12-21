@@ -1,0 +1,62 @@
+# Release builds: `git tag v0.1.0 && git push origin v0.1.0` runs
+# .github/workflows/release.yml, which runs GoReleaser with this file.
+version: 2
+
+project_name: dblaunch
+
+git:
+  # The catalog tag holds the nightly version catalogue, not a build.
+  ignore_tags: [catalog]
+
+before:
+  hooks:
+    - go mod download
+    # The agent skill, installed with:
+    # curl -fsSL .../releases/latest/download/dblaunch-skill.tar.gz | tar -xz -C ~/.claude/skills
+    - tar -czf dblaunch-skill.tar.gz -C skill dblaunch
+
+builds:
+  - id: dblaunch
+    main: ./cmd/dblaunch
+    binary: dblaunch
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/zelmario/dblaunch/internal/cli.Version={{ .Version }}
+      - -X github.com/zelmario/dblaunch/internal/cli.Commit={{ .ShortCommit }}
+      - -X github.com/zelmario/dblaunch/internal/cli.Built={{ .Date }}
+
+archives:
+  - id: dblaunch
+    # Names match `uname -s` and `uname -m`, so install.sh can pick one.
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  extra_files:
+    - glob: ./dblaunch-skill.tar.gz
+    - glob: ./install.sh
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+

@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="dbLaunch" width="320"></p>
+
 # dbLaunch against anydbver: deploy times
 
 Reproducing a support ticket starts with building the customer's topology. With anydbver, a sharded MongoDB cluster with PBM and PMM takes five and a half minutes, every time. With dbLaunch the same cluster takes 34 seconds once its images exist, and `verify` proves that it works.

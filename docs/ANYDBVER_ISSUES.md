@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="dbLaunch" width="320"></p>
+
 # anydbver issues found during the dbLaunch analysis
 
 This report is for the anydbver maintainers. It lists the bugs, silent failures and doc mismatches found while analysing anydbver v0.1.58 (commit `4ed34c7`) for dbLaunch. dbLaunch fixes every item below instead of reproducing it, so each item is also a documented deviation in `docs/CONTRACT.md`.

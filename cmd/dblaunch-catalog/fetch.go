@@ -130,6 +130,11 @@ func (f *fetcher) fetch(rawURL string) ([]byte, error) {
 			return nil, err
 		}
 		req.Header.Set("User-Agent", "dblaunch-catalog")
+		// GitHub allows 60 anonymous API requests an hour per address, and
+		// CI runners share addresses. A token lifts that limit.
+		if tok := os.Getenv("GITHUB_TOKEN"); tok != "" && req.URL.Host == "api.github.com" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 		if body != nil {
 			if meta.ETag != "" {
 				req.Header.Set("If-None-Match", meta.ETag)

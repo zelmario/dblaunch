@@ -1,0 +1,76 @@
+name: Version catalogue
+
+# Every night, read the vendor repositories again and publish the result as
+# the catalog release asset that `dblaunch update` downloads. New patch
+# releases reach users the next morning without a dblaunch release.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+env:
+  URL: https://github.com/${{ github.repository }}/releases/download/catalog/catalog.json.gz
+  DBLAUNCH_CATALOG_CACHE: ${{ github.workspace }}/.catalog-http
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # A cold run makes about 6300 requests and takes 10 minutes. With the
+      # previous night's cache it revalidates in about a minute.
+      - uses: actions/cache@v4
+        with:
+          path: .catalog-http
+          key: catalog-http-${{ github.run_id }}
+          restore-keys: catalog-http-
+      - name: Generate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run ./cmd/dblaunch-catalog -o catalog.json.gz
+      - name: Check against the combinations the generator once missed
+        run: DBLAUNCH_CATALOG_CHECK=catalog.json.gz go test ./internal/catalog -run Parity
+      - name: Compare with the published catalogue
+        id: cmp
+        run: |
+          count() { gunzip -c "$1" | jq '[.products[] | .releases | length] | add'; }
+          body()  { gunzip -c "$1" | jq -S 'del(.generated)' | sha256sum | cut -d' ' -f1; }
+          new=$(count catalog.json.gz)
+          if ! curl -fsSL -o published.json.gz "$URL"; then
+            echo "Nothing published yet: $new releases."
+            echo "publish=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          old=$(count published.json.gz)
+          echo "Published: $old releases. New: $new releases."
+          # A vendor outage drops whole repositories. Refuse to publish a
+          # catalogue that lost more than 5% of its releases.
+          if [ "$new" -lt $(( old * 95 / 100 )) ]; then
+            echo "::error::The new catalogue has $new releases against $old published. Not publishing."
+            exit 1
+          fi
+          if [ "$(body catalog.json.gz)" = "$(body published.json.gz)" ]; then
+            echo "No change since the published catalogue."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish
+        if: steps.cmp.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view catalog >/dev/null 2>&1 || gh release create catalog --latest=false \
+            --title "Version catalogue" \
+            --notes "The version catalogue that \`dblaunch update\` downloads. Regenerated every night from the vendor repositories."
+          gh release upload catalog catalog.json.gz --clobber

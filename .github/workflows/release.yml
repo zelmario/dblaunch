@@ -1,0 +1,38 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # Ship the newest nightly catalogue inside the binary, so a fresh
+      # install knows today's releases before its first `dblaunch update`.
+      - name: Embed the published catalogue
+        run: |
+          url=https://github.com/${{ github.repository }}/releases/download/catalog/catalog.json.gz
+          if curl -fsSL -o /tmp/catalog.json.gz "$url"; then
+            new=$(gunzip -c /tmp/catalog.json.gz | jq -r .generated)
+            old=$(gunzip -c internal/catalog/builtin/catalog.json.gz | jq -r .generated)
+            if [[ "$new" > "$old" ]]; then cp /tmp/catalog.json.gz internal/catalog/builtin/catalog.json.gz; fi
+          fi
+          gunzip -c internal/catalog/builtin/catalog.json.gz | jq -r '"Embedded catalogue generated " + .generated'
+      - run: go test ./...
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean --skip=validate
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

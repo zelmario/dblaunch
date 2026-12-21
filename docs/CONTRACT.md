@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="dbLaunch" width="320"></p>
+
 # dbLaunch interface contract
 
 dbLaunch is a new tool that speaks anydbver's command syntax (decision of 2026-12-18, see `CLAUDE.md`). This file defines what that means: what a user or an agent types, what it means, and what the resulting environment must deliver. Everything not listed here is dbLaunch's own design.

@@ -1,3 +1,5 @@
+<p align="center"><img src="images/logo.png" alt="dbLaunch" width="320"></p>
+
 # Deploy timings
 
 Every deploy path is measured here. "Warm" means the node images already exist, which is the normal case after the first deploy of a combination. "Cold" builds the node image from the cached OS base image. Each deploy destroys the namespace's previous environment first, and ends only after `verify`-level checks pass (for replication, a database created on the source appears on the replica).
