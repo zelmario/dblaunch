@@ -131,7 +131,7 @@ $ go run ./cmd/dblaunch-catalog -o internal/catalog/testdata/catalog-sample.json
 To check a new file against the combinations the generator once missed (PGDG end-of-life majors, sles15, MariaDB 10.1 to 10.4, PSMDB 3.0 to 4.2):
 
 ```
-$ DBLAUNCH_CATALOG_CHECK=catalog.json.gz go test ./internal/catalog -run Parity -v
+$ DBLAUNCH_CATALOG_CHECK=$PWD/catalog.json.gz go test ./internal/catalog -run Parity -v
 ```
 
 HTTP cache: responses are kept under `-cache`. The default is `$DBLAUNCH_CATALOG_CACHE` when set, else `dblaunch/catalog-http` under the user cache directory (`$XDG_CACHE_HOME`, else `~/.cache` on Linux; `~/Library/Caches` on macOS), else under the system temporary directory. Every run without `-cache` shares it, so a second run reuses the first one's downloads; the summary line ends with the cache directory it used. A run with another `-cache` starts cold: that is why one regeneration reported 3784 requests and 0 served from cache. Checksum-named repodata files and everything under archive.mariadb.org (repositories and directory listings of released versions) never change, so they are reused forever, 404 answers included. Everything else is reused without a request while it is younger than `-max-age` (default 6h), then revalidated with `If-None-Match` and `If-Modified-Since`. Requests run concurrently, at most `-per-host` (default 4) per host, with retries on network errors and 5xx answers.

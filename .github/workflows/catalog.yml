@@ -40,7 +40,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: go run ./cmd/dblaunch-catalog -o catalog.json.gz
       - name: Check against the combinations the generator once missed
-        run: DBLAUNCH_CATALOG_CHECK=catalog.json.gz go test ./internal/catalog -run Parity
+        run: DBLAUNCH_CATALOG_CHECK=$PWD/catalog.json.gz go test ./internal/catalog -run Parity -v
       - name: Compare with the published catalogue
         id: cmp
         run: |
