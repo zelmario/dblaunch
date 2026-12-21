@@ -101,4 +101,8 @@ psmdb-pbm-el10      | os:el10 psmdb:8.0,replica-set=rs0 pbm node1 os:el10 psmdb:
 psmdb60-pbm-minio   | minio node1 psmdb:6.0,replica-set=rs0 pbm:s3=node0/backup node2 psmdb:6.0,replica-set=rs0,master=node1 pbm:s3=node0/backup
 ps80-gr-noble       | os:noble ps:8.0,group-replication node1 os:noble ps:8.0,group-replication,master=node0 node2 os:noble ps:8.0,group-replication,master=node0
 mariadb106-el9      | os:el9 mariadb:10.6 node1 os:el9 mariadb:10.6,master=node0
+
+# AliSQL (not in anydbver): DuckDB analytical replicas of InnoDB sources
+alisql-duckdb       | alisql node1 alisql,duckdb,master=node0
+alisql-ps80-pmm     | pmm:3.7.0,docker-image,port=12443 node1 ps:8.0 pmm-client:3.7.0-7,server=node0:8443 node2 alisql,duckdb,master=node1 pmm-client:3.7.0-7,server=node0:8443
 psmdb83-mongot      | psmdb:8.3,replica-set=rs0 mongot node1 psmdb:8.3,replica-set=rs0,master=node0 mongot node2 psmdb:8.3,replica-set=rs0,master=node0 mongot

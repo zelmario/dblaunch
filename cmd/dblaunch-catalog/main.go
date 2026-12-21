@@ -33,6 +33,7 @@ func main() {
 		perHost  = flag.Int("per-host", 4, "concurrent requests per host")
 		minMajor = flag.String("min-series", "", "drop releases of older series, per product: percona-server=8.0,postgresql=15")
 		verbose  = flag.Bool("v", false, "log every repository")
+		base     = flag.String("base", "", "keep the products of this catalogue file that -products does not select")
 	)
 	flag.Parse()
 	if *out == "" {
@@ -61,6 +62,22 @@ func main() {
 	f := newFetcher(*cacheDir, *maxAge, *perHost)
 	g := newGenerator(f, curated, *verbose)
 	cat, warnings := g.run(selected, targets, minSeries)
+	if *base != "" {
+		old, err := catalog.Load(*base)
+		if err != nil {
+			log.Fatal(err)
+		}
+		chosen := map[string]bool{}
+		for _, p := range selected {
+			chosen[p.Keyword] = true
+		}
+		for k, p := range old.Products {
+			if !chosen[k] {
+				cat.Products[k] = p
+			}
+		}
+		cat.Sort()
+	}
 	cat.Generated = time.Now().UTC().Truncate(time.Second)
 	if err := cat.Save(*out); err != nil {
 		log.Fatal(err)
@@ -214,6 +231,12 @@ func (g *generator) run(selected []*product, targets []target, minSeries map[str
 			defer wg.Done()
 			p := selected[j.prod]
 			s := p.Sources[j.src]
+			if s.Releases != nil {
+				rels, err := s.Releases(g, j.t)
+				j.rels, j.err = [][]catalog.Release{rels}, err
+				g.logf("%s %s/%s: %d releases", p.Keyword, j.t.OS, j.t.Arch, len(rels))
+				return
+			}
 			repos, err := s.Repos(g, j.t)
 			if err != nil {
 				j.err = err

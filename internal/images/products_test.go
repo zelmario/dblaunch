@@ -21,3 +21,14 @@ func TestProductDockerfileOneEntryPerRepository(t *testing.T) {
 		t.Errorf("a package is missing:\n%s", df)
 	}
 }
+
+func TestProductDockerfileStages(t *testing.T) {
+	in := Install{Packages: []string{"libaio"}, Post: []string{"echo ok"},
+		Stages: []Stage{{Tag: "dblaunch/alisql:8.0.44-3-x86_64-abc", Paths: []string{"/opt/alisql"}}}}
+	df := ProductDockerfile(OS{Name: "el8", Family: FamilyEL}, "base", []Install{in})
+	cp := strings.Index(df, "COPY --from=dblaunch/alisql:8.0.44-3-x86_64-abc /opt/alisql /opt/alisql\n")
+	run := strings.Index(df, "RUN echo ok")
+	if cp < 0 || run < cp {
+		t.Errorf("stage paths must be copied before the post commands:\n%s", df)
+	}
+}

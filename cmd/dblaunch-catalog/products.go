@@ -71,11 +71,18 @@ type source struct {
 	// SUSE makes an rpm source apply to SUSE targets too. Most vendors
 	// publish no SUSE repositories, so rpm sources are EL only by default.
 	SUSE bool
+	// Releases, when set, lists the releases of a target directly, for
+	// vendors that publish tarballs instead of a package repository.
+	// Kind "" makes the source apply to every OS but SUSE.
+	Releases func(g *generator, t target) ([]catalog.Release, error)
 }
 
 // appliesTo reports whether the source is read for target t.
 func (s source) appliesTo(t target) bool {
 	o := osDefs[t.OS]
+	if s.Kind == "" {
+		return !o.suse()
+	}
 	return o.Kind == s.Kind && (!o.suse() || s.SUSE)
 }
 
@@ -562,6 +569,12 @@ var products = []product{
 				With:   []string{"clickhouse-client", "clickhouse-common-static"},
 			}),
 		},
+	},
+	{
+		// AliSQL publishes generic Linux tarballs (glibc 2.17) as GitHub
+		// release assets, which run on every supported OS.
+		Keyword: "alisql", Display: "AliSQL", Series: seriesN(2),
+		Sources: []source{{Releases: alisqlReleases}},
 	},
 	{
 		Keyword: "percona-xtrabackup", Display: "Percona XtraBackup", Series: seriesN(2),

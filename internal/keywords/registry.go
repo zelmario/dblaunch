@@ -149,6 +149,11 @@ var all = []*Keyword{
 		ImageOptions: imageDB},
 	{Name: "mysql", Product: true, Image: true,
 		Options: join(common, mysqlBase), ImageOptions: imageDB},
+	// AliSQL is not in anydbver: dbLaunch adds it for its DuckDB engine.
+	{Name: "alisql", Product: true,
+		Options: join(common, opts(v("user", "root"), v("password", DefaultPassword), v("opts-file", ""),
+			v("cluster", DefaultCluster), ref("master"), v("start-db", "1"), v("sql", ""),
+			f("nogtid", ""), f("duckdb", "")))},
 	{Name: "mydb", Product: true,
 		Options: join(common, mysqlBase, opts(f("nogtid", "")))},
 	{Name: "mariadb", Product: true, Image: true,

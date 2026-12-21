@@ -21,6 +21,17 @@ type Install struct {
 	// EPEL marks packages that need EPEL on EL (for example libssh2,
 	// which pgBackRest links).
 	EPEL bool
+	// Stages are images built once and copied into the node image, for
+	// software that comes as a large download rather than packages: every
+	// node image that needs it, on any OS, reuses the same download.
+	Stages []Stage
+}
+
+// Stage is an image whose Paths are copied into node images.
+type Stage struct {
+	Tag        string
+	Dockerfile string
+	Paths      []string
 }
 
 var repoID = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
@@ -33,10 +44,15 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 	fmt.Fprintf(&b, "# syntax=docker/dockerfile:1\nFROM %s\n", base)
 	repos := map[string]catalog.Repo{}
 	optional := map[string]bool{}
-	var pkgs, post []string
+	var pkgs, post, copies []string
 	epel := false
 	for _, in := range installs {
 		epel = epel || in.EPEL
+		for _, st := range in.Stages {
+			for _, p := range st.Paths {
+				copies = append(copies, fmt.Sprintf("COPY --from=%s %s %s\n", st.Tag, p, p))
+			}
+		}
 		for _, r := range in.Repos {
 			if r.Name != "" {
 				repos[r.Name] = r
@@ -148,6 +164,9 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 		case FamilySUSE:
 			fmt.Fprintf(&b, "RUN zypper -n --gpg-auto-import-keys install %s && zypper clean -a\n", pk)
 		}
+	}
+	for _, c := range copies {
+		b.WriteString(c)
 	}
 	for _, p := range post {
 		fmt.Fprintf(&b, "RUN %s\n", p)

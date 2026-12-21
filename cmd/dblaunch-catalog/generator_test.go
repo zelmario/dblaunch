@@ -526,3 +526,33 @@ func TestLatestOneOf(t *testing.T) {
 		t.Errorf("want galera when galera-4 is absent: %+v", rels)
 	}
 }
+
+func TestParseAlisqlReleases(t *testing.T) {
+	body := `[{"tag_name":"AliSQL-8.0.44-3","assets":[
+	 {"name":"alisql-8.0.44-3-linux-glibc2.17-aarch64.tar.xz","browser_download_url":"https://example.com/a.tar.xz"},
+	 {"name":"alisql-8.0.44-3-linux-glibc2.17-x86_64.tar.xz","browser_download_url":"https://example.com/x.tar.xz"}]},
+	 {"tag_name":"AliSQL-8.0.44-1","assets":[
+	 {"name":"alisql-8.0.44-1.el8.x86_64.rpm","browser_download_url":"https://example.com/r.rpm"},
+	 {"name":"alisql-8.0.44-1-linux-glibc2.17-x86_64.tar.xz","browser_download_url":"https://example.com/x1.tar.xz"}]},
+	 {"tag_name":"AliSQL-5.6.32-9","assets":[]},
+	 {"tag_name":"draft","draft":true,"assets":[
+	 {"name":"alisql-8.0.45-1-linux-glibc2.17-x86_64.tar.xz","browser_download_url":"https://example.com/d.tar.xz"}]}]`
+	rels, err := parseAlisqlReleases([]byte(body), target{OS: "el8", Arch: "x86_64"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rels) != 2 {
+		t.Fatalf("got %d releases, want 2: %+v", len(rels), rels)
+	}
+	r := rels[0]
+	if r.Version != "8.0.44-3" || r.Series != "8.0" || r.OS != "el8" || r.Repo.Kind != "tarball" ||
+		r.Repo.BaseURL != "https://example.com/x.tar.xz" || r.Packages[0] != "alisql-8.0.44-3-linux-glibc2.17-x86_64" {
+		t.Errorf("unexpected release %+v", r)
+	}
+	if rels, _ := alisqlReleases(nil, target{OS: "noble", Arch: "x86_64"}); rels != nil {
+		t.Error("alisql tarballs need OpenSSL 1.0, which noble lacks")
+	}
+	if !(source{}).appliesTo(target{OS: "el9"}) || (source{}).appliesTo(target{OS: "sles15"}) {
+		t.Error("a release source applies to every OS but sles15")
+	}
+}

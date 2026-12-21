@@ -71,6 +71,10 @@ A deploy succeeds only when the environment works. `verify` checks each item bel
 
 The products and options that must deploy are the node keywords and Kubernetes keywords in `docs/PARITY_SEED.md`. The family notes list what anydbver configures for each one: users, grants, replication, plugins and services **[03]**, **[04]**, **[05]**, **[06]**. dbLaunch delivers the same function, configured its own way.
 
+dbLaunch also deploys products anydbver does not have. They follow the same DSL rules and are proven by `verify` the same way:
+
+- `alisql`: AliSQL, Alibaba's MySQL 8.0 branch, from the generic Linux tarballs of its GitHub releases (AliSQL publishes no package repository). The tarballs need OpenSSL 1.0, so AliSQL runs on `os:el8` (the default) and `os:el7`. It takes the MySQL options (`user`, `password`, `master`, `nogtid`, `sql`, `opts-file`, `start-db`). `duckdb` turns on the DuckDB storage engine and makes new tables DuckDB tables. With `master=` the node is an analytical replica of an InnoDB source (`ps`, `mysql` or another `alisql`), configured as AliSQL's DuckDB replica guide describes. `verify` writes rows to an InnoDB table on the source and reads them from the DuckDB table on the replica. It counts as a MySQL server for `pmm-client`, `percona-proxysql` and `coroot-client`.
+
 ### 2.3 Cross-node integrations
 
 Each row needs a `verify` check and a harness case.

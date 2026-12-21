@@ -20,7 +20,7 @@ func init() {
 }
 
 // isMySQLFamily reports whether a keyword runs a MySQL-compatible server.
-func isMySQLFamily(kw string) bool { return kw == "percona-server" || kw == "mysql" }
+func isMySQLFamily(kw string) bool { return kw == "percona-server" || kw == "mysql" || kw == "alisql" }
 
 func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
 	r := c.Release
@@ -121,6 +121,9 @@ func mysqlConfig(n *plan.Node, c *plan.Component) string {
 	}
 	if c.Has("group-replication") {
 		b.WriteString(grConfig(n, c, v))
+	}
+	if c.Keyword == "alisql" {
+		b.WriteString(alisqlConfig(c))
 	}
 	return b.String()
 }

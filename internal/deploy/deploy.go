@@ -146,8 +146,20 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 			df := images.ProductDockerfile(osd, baseTag, installs)
 			tag = images.Tag("node", osd.Name, df)
 			imgStep = "image/" + tag
+			deps := []string{baseStep}
+			for _, in := range installs {
+				for _, st := range in.Stages {
+					id := "image/" + st.Tag
+					deps = append(deps, id)
+					if !g.Has(id) {
+						st := st
+						g.Add(engine.Step{ID: id, Timeout: 60 * time.Minute,
+							Run: func(ctx context.Context) error { return images.Build(ctx, st.Tag, st.Dockerfile, nil) }})
+					}
+				}
+			}
 			if !g.Has(imgStep) {
-				g.Add(engine.Step{ID: imgStep, Deps: []string{baseStep}, Timeout: 30 * time.Minute,
+				g.Add(engine.Step{ID: imgStep, Deps: deps, Timeout: 30 * time.Minute,
 					Run: func(ctx context.Context) error { return images.Build(ctx, tag, df, nil) }})
 			}
 		}
