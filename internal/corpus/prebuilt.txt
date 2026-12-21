@@ -27,3 +27,6 @@ alisql
 os:jammy ps:8.4
 os:jammy pg:17
 os:jammy psmdb:8.0
+os:el9 ps:8.4
+os:el9 pg:17
+os:el9 psmdb:8.0

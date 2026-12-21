@@ -360,6 +360,13 @@ func buildReleases(pr *product, src source, repo catalog.Repo, ix index, t targe
 			continue
 		}
 		for _, n := range src.Rules.Optional {
+			// Percona's aarch64 shared-compat RPMs require x86_64 glibc
+			// symbols (GLIBC_2.2.5) and cannot be installed: PXC 8.0 on
+			// el8/aarch64 failed with "nothing provides libc.so.6(GLIBC_2.4)".
+			// They only carry old client libraries, so leave them out there.
+			if t.Arch == "aarch64" && strings.Contains(strings.ToLower(n), "shared-compat") {
+				continue
+			}
 			if p, ok := exact(expand(n), a.p); ok {
 				set = append(set, p)
 			}

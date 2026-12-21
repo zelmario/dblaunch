@@ -36,7 +36,7 @@ func pgToolsRepo(maj string, o images.OS) (catalog.Repo, error) {
 	switch o.Family {
 	case images.FamilyEL:
 		return catalog.Repo{Kind: "rpm", Name: "ppg-" + maj + "-tools",
-			BaseURL: fmt.Sprintf("https://repo.percona.com/ppg-%s/yum/release/%s/RPMS/x86_64/", maj, strings.TrimPrefix(o.Name, "el")),
+			BaseURL: fmt.Sprintf("https://repo.percona.com/ppg-%s/yum/release/%s/RPMS/$basearch/", maj, strings.TrimPrefix(o.Name, "el")),
 			GPGKey:  key}, nil
 	case images.FamilyDebian:
 		return catalog.Repo{Kind: "deb", Name: "ppg-" + maj + "-tools",

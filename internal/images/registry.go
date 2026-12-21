@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zelmario/dblaunch/internal/engine"
 )
@@ -113,10 +114,24 @@ func Push(ctx context.Context, tag string) (string, error) {
 		return "", wrapOut(err, out)
 	}
 	defer exec.CommandContext(ctx, "docker", "rmi", ref).Run()
-	if out, err := exec.CommandContext(ctx, "docker", "push", "-q", ref).CombinedOutput(); err != nil {
-		return "", wrapOut(err, out)
+	// ghcr.io answers "denied" while two runners create the same package,
+	// and "unknown blob" now and then: both pass on a retry.
+	var err error
+	for try := 0; try < 4; try++ {
+		if try > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(time.Duration(try*10) * time.Second):
+			}
+		}
+		var out []byte
+		if out, err = exec.CommandContext(ctx, "docker", "push", "-q", ref).CombinedOutput(); err == nil {
+			return ref, nil
+		}
+		err = wrapOut(err, out)
 	}
-	return ref, nil
+	return "", err
 }
 
 type outError struct {
