@@ -153,32 +153,48 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 		if len(installs) == 0 {
 			users[baseStep] = append(users[baseStep], "") // the node runs the base itself
 		}
-		if len(installs) > 0 {
-			df := images.ProductDockerfile(osd, baseTag, installs)
-			tag = images.Tag("node", osd.Name, df)
-			imgStep = "image/" + tag
-			users[baseStep] = append(users[baseStep], tag)
-			deps := []string{baseStep}
-			for _, in := range installs {
-				for _, st := range in.Stages {
-					id := "image/" + st.Tag
-					deps = append(deps, id)
-					users[id] = append(users[id], tag)
-					if !g.Has(id) {
-						st := st
-						g.Add(engine.Step{ID: id, Timeout: 60 * time.Minute,
-							Run: func(ctx context.Context) error {
-								if allHave(ctx, users[id]) {
-									return nil
-								}
-								return images.Build(ctx, st.Tag, st.Dockerfile, nil)
-							}})
-					}
+		// One image per component, each on top of the previous one: the
+		// first is the image of the database alone, which is prebuilt for
+		// common versions, so a node that adds pmm-client or pbm downloads
+		// it and installs only the small rest.
+		chain := []string{baseStep}
+		present := map[string]bool{}
+		for _, in := range installs {
+			parent, parentStep := tag, imgStep
+			df := images.LayerDockerfile(osd, parent, []images.Install{in}, present)
+			t := images.Tag("node", osd.Name, df)
+			step := "image/" + t
+			deps := []string{parentStep}
+			for _, st := range in.Stages {
+				id := "image/" + st.Tag
+				deps = append(deps, id)
+				chain = append(chain, id) // needed only if the node image is not here
+				if !g.Has(id) {
+					st := st
+					g.Add(engine.Step{ID: id, Timeout: 60 * time.Minute,
+						Run: func(ctx context.Context) error {
+							if allHave(ctx, users[id]) {
+								return nil
+							}
+							return images.Build(ctx, st.Tag, st.Dockerfile, nil)
+						}})
 				}
 			}
-			if !g.Has(imgStep) {
-				g.Add(engine.Step{ID: imgStep, Deps: deps, Timeout: 30 * time.Minute,
-					Run: func(ctx context.Context) error { return images.Build(ctx, tag, df, nil) }})
+			if !g.Has(step) {
+				g.Add(engine.Step{ID: step, Deps: deps, Timeout: 30 * time.Minute,
+					Run: func(ctx context.Context) error {
+						if allHave(ctx, users[step]) {
+							return nil // every image built on it is here or prebuilt
+						}
+						return images.Build(ctx, t, df, nil)
+					}})
+			}
+			chain = append(chain, step)
+			tag, imgStep = t, step
+		}
+		if len(installs) > 0 {
+			for _, st := range chain {
+				users[st] = append(users[st], tag)
 			}
 		}
 		create := n.Name + "/create"

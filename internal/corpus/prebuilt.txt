@@ -30,3 +30,8 @@ os:jammy psmdb:8.0
 os:el9 ps:8.4
 os:el9 pg:17
 os:el9 psmdb:8.0
+ps:8.4 pmm-client
+pxc:8.0 pmm-client
+pg:17 pmm-client
+psmdb:8.0 pmm-client
+psmdb:8.0 pbm pmm-client

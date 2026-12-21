@@ -106,3 +106,7 @@ mariadb106-el9      | os:el9 mariadb:10.6 node1 os:el9 mariadb:10.6,master=node0
 alisql-duckdb       | alisql node1 alisql,duckdb,master=node0
 alisql-ps80-pmm     | pmm:3.7.0,docker-image,port=12443 node1 ps:8.0 pmm-client:3.7.0-7,server=node0:8443 node2 alisql,duckdb,master=node1 pmm-client:3.7.0-7,server=node0:8443
 psmdb83-mongot      | psmdb:8.3,replica-set=rs0 mongot node1 psmdb:8.3,replica-set=rs0,master=node0 mongot node2 psmdb:8.3,replica-set=rs0,master=node0 mongot
+
+# Reported by users: these failed once and must keep passing.
+user-psmdb-rs-pmm38  | node0 pmm:3.8.0,docker-image node1 psmdb:latest,replica-set=rs0 pmm-client:3.5.0,server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 pmm-client:3.5.0,server=node0 node3 psmdb:latest,replica-set=rs0,master=node1 pmm-client:3.5.0,server=node0
+user-el9-psmdb-rs    | os:el9 psmdb:8.0,replica-set=rs0 node1 os:el9 psmdb:8.0,replica-set=rs0,master=node0

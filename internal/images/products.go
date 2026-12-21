@@ -40,6 +40,19 @@ var repoID = regexp.MustCompile(`[^a-zA-Z0-9_.-]+`)
 // of the OS, then one layer per repository, then one install layer. Nodes
 // with the same OS and packages get the same Dockerfile, so the same tag.
 func ProductDockerfile(o OS, base string, installs []Install) string {
+	return LayerDockerfile(o, base, installs, nil)
+}
+
+// RepoKey identifies a repository by where it points, whatever its name.
+func RepoKey(r catalog.Repo) string {
+	return r.Kind + "|" + strings.TrimSuffix(r.BaseURL, "/") + "|" + r.Suite + "|" + r.Comps
+}
+
+// LayerDockerfile is ProductDockerfile on top of an image that already
+// declares the repositories in present (by RepoKey): those are not
+// declared again, and the ones this layer declares are added to present.
+// A nil present means none.
+func LayerDockerfile(o OS, base string, installs []Install, present map[string]bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# syntax=docker/dockerfile:1\nFROM %s\n", base)
 	repos := map[string]catalog.Repo{}
@@ -77,7 +90,11 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 	kept := names[:0]
 	for _, n := range names {
 		r := repos[n]
-		k := r.Kind + "|" + strings.TrimSuffix(r.BaseURL, "/") + "|" + r.Suite + "|" + r.Comps
+		k := RepoKey(r)
+		if present[k] {
+			delete(repos, n) // declared by the image below
+			continue
+		}
 		if first, ok := byURL[k]; ok {
 			optional[first] = optional[first] && optional[n]
 			delete(repos, n)
@@ -87,6 +104,11 @@ func ProductDockerfile(o OS, base string, installs []Install) string {
 		kept = append(kept, n)
 	}
 	names = kept
+	if present != nil {
+		for _, n := range names {
+			present[RepoKey(repos[n])] = true
+		}
+	}
 	modules := map[string]bool{}
 	for _, n := range names {
 		r := repos[n]
