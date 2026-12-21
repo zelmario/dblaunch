@@ -263,30 +263,19 @@ func usesKeyword(args []string, kw string) bool {
 }
 
 func runDeploy(g *globals, p *plan.Plan, keep bool) error {
-	t0 := time.Now()
 	var mu sync.Mutex
+	var prog *progress
+	if !g.json {
+		prog = newProgress(g.stdout, g.verbose)
+	}
 	events := func(e engine.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		if g.json {
-			_ = json.NewEncoder(g.stdout).Encode(e)
+		if prog != nil {
+			prog.Event(e)
 			return
 		}
-		el := time.Since(t0).Seconds()
-		switch e.Status {
-		case engine.Running:
-			if g.verbose {
-				fmt.Fprintf(g.stdout, "%6.1fs  %-40s started\n", el, e.Step)
-			}
-		case engine.Succeeded:
-			fmt.Fprintf(g.stdout, "%6.1fs  %-40s ok (%.1fs)\n", el, e.Step, e.Duration.Seconds())
-		case engine.Failed:
-			fmt.Fprintf(g.stdout, "%6.1fs  %-40s FAILED (%.1fs)\n", el, e.Step, e.Duration.Seconds())
-		case engine.Skipped:
-			if g.verbose {
-				fmt.Fprintf(g.stdout, "%6.1fs  %-40s skipped\n", el, e.Step)
-			}
-		}
+		mu.Lock()
+		defer mu.Unlock()
+		_ = json.NewEncoder(g.stdout).Encode(e)
 	}
 	full, existing := p, []string(nil)
 	if keep {
@@ -298,6 +287,9 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		Scope: g.scope(), Keep: keep, Memory: g.memory, CPUs: g.cpus, Events: events, Existing: existing,
 		DefaultTag: defaultTag,
 	})
+	if prog != nil {
+		prog.Close()
+	}
 	if res != nil {
 		cmd := append([]string{"dblaunch"}, os.Args[1:]...)
 		if serr := state.Save(dataDir(), g.scope(), &state.Namespace{User: g.scope().User, Namespace: g.scope().Namespace,
@@ -317,8 +309,11 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		_ = g.printJSON(map[string]any{"ok": err == nil, "namespace": res.Namespace,
 			"duration_ns": res.Duration, "error": errString(err)})
 	} else if err == nil {
-		fmt.Fprintf(g.stdout, "Deployed namespace %s in %.1fs. Open a shell with: dblaunch exec node0\n",
-			res.Namespace, res.Duration.Seconds())
+		fmt.Fprintf(g.stdout, "Deployed namespace %s in %.1fs.\n", res.Namespace, res.Duration.Seconds())
+		if ns, lerr := state.Load(dataDir(), g.scope()); lerr == nil {
+			printSummary(g.stdout, buildSummary(context.Background(), g.scope(), ns))
+			fmt.Fprintln(g.stdout, "\nShow this again with: dblaunch info")
+		}
 	}
 	if err != nil {
 		return exitf(plan.CodeDeployFailed, "Error: deploy failed: %v", err)

@@ -216,9 +216,14 @@ the exit code.`,
 				fmt.Fprintf(g.stdout, "No OS nodes with components in namespace %s, nothing to configure.\n", s.Namespace)
 				return nil
 			}
-			t0 := time.Now()
+			var events func(engine.Event)
+			if !g.json {
+				prog := newProgress(g.stdout, g.verbose)
+				defer prog.Close()
+				events = prog.Event
+			}
 			res, err := deploy.Run(context.Background(), ns.Plan, deploy.Options{
-				Scope: s, Keep: true, Reconfigure: true, Events: stepPrinter(g, t0),
+				Scope: s, Keep: true, Reconfigure: true, Events: events,
 			})
 			if res == nil {
 				return exitf(plan.CodeError, "Error: %v", err)
@@ -255,25 +260,6 @@ the exit code.`,
 			}
 			return nil
 		},
-	}
-}
-
-// stepPrinter prints step events as deploy does.
-func stepPrinter(g *globals, t0 time.Time) func(engine.Event) {
-	var mu sync.Mutex
-	return func(e engine.Event) {
-		mu.Lock()
-		defer mu.Unlock()
-		if g.json {
-			return
-		}
-		el := time.Since(t0).Seconds()
-		switch e.Status {
-		case engine.Succeeded:
-			fmt.Fprintf(g.stdout, "%6.1fs  %-40s ok (%.1fs)\n", el, e.Step, e.Duration.Seconds())
-		case engine.Failed:
-			fmt.Fprintf(g.stdout, "%6.1fs  %-40s FAILED (%.1fs)\n", el, e.Step, e.Duration.Seconds())
-		}
 	}
 }
 

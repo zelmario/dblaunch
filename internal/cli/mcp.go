@@ -69,6 +69,8 @@ var (
 			InputSchema: obj(map[string]any{"args": argsProp, "namespace": nsProp, "fast": boolProp, "keep": boolProp}, "args")},
 		{Name: "verify", Description: "Prove a deployed environment works: replication, backups, monitoring, proxies. Returns every check and its result.",
 			InputSchema: obj(map[string]any{"namespace": nsProp})},
+		{Name: "info", Description: "Show a deployed environment: each node's address, and each service's port, user, password and client command. Kubernetes operator passwords are read from the cluster.",
+			InputSchema: obj(map[string]any{"namespace": nsProp})},
 		{Name: "exec", Description: "Run a shell script as root on a node (bash -eo pipefail). Database clients log in without passwords (mysql, psql, mongosh).",
 			InputSchema: obj(map[string]any{"namespace": nsProp, "node": map[string]any{"type": "string", "description": "node0, node1, ..."}, "script": strProp}, "node", "script")},
 		{Name: "list", Description: "List the environments and their nodes.", InputSchema: obj(map[string]any{})},
@@ -190,7 +192,7 @@ func callTool(ctx context.Context, raw json.RawMessage) map[string]any {
 		if a.Keep && p.Name == "deploy" {
 			argv = append(argv, "--keep")
 		}
-	case "verify", "destroy":
+	case "verify", "destroy", "info":
 		argv = append(base, p.Name)
 	case "list":
 		argv = []string{"--json", "list"}
@@ -214,7 +216,11 @@ func callTool(ctx context.Context, raw json.RawMessage) map[string]any {
 			return toolResult(fmt.Sprintf("%q is not a node name", a.Node), true)
 		}
 		g := &globals{namespace: a.Namespace}
-		out, err := node.Exec(ctx, g.scope().Container(dsl.NodeName(idx)), a.Script)
+		// The profile sets PGUSER, PBM_MONGODB_URI and PATH, as in a login
+		// shell, so the clients the description promises work.
+		script := "if [ -f /etc/profile ]; then . /etc/profile >/dev/null 2>&1 || true; fi\n" +
+			"if [ -f ~/.bash_profile ]; then . ~/.bash_profile >/dev/null 2>&1 || true; fi\n" + a.Script
+		out, err := node.Exec(ctx, g.scope().Container(dsl.NodeName(idx)), script)
 		if err != nil {
 			return toolResult(strings.TrimSpace(out+"\n"+err.Error()), true)
 		}

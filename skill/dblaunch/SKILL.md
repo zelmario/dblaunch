@@ -14,8 +14,9 @@ The command syntax is anydbver's. A command written for anydbver works with dbla
 1. **Check the plan first.** `dblaunch plan <deploy arguments>` validates everything and shows the nodes, images and steps, without creating anything. Add `--json` to read it.
 2. **Deploy.** `dblaunch deploy <arguments>` replaces whatever the namespace held.
 3. **Prove it works.** `dblaunch verify` runs real checks (a write read on every replica, a backup in MinIO, the service listed in PMM). Exit code 4 means a check failed; its output names the check.
-4. **Work on the nodes.** `dblaunch exec node1 -- <command>` runs a command; `dblaunch exec node1` opens a shell. Database clients work as root without a password inside a node: `mysql`, `psql`, `mongosh`, `clickhouse-client`.
-5. **Tear down.** `dblaunch destroy`.
+4. **Read the addresses and logins.** deploy ends with a summary of every node: its IP, each service's port, user, password and client command. `dblaunch info` prints it again, `dblaunch --json info` as JSON. Use it instead of guessing ports or passwords. Kubernetes operator passwords come from the cluster's secrets.
+5. **Work on the nodes.** `dblaunch exec node1 -- <command>` runs a command in a login shell, so the environment dbLaunch sets up applies; `dblaunch exec node1` opens a shell. Database clients work as root without a password inside a node: `mysql`, `psql`, `mongosh`, `clickhouse-client`.
+6. **Tear down.** `dblaunch destroy`.
 
 Use a namespace per task, so environments do not replace each other: `dblaunch -n ticket123 deploy ...`, then `-n ticket123` on every later command. Never destroy a namespace you did not create.
 
@@ -102,4 +103,8 @@ With `--json`, errors are structured: read the code and message instead of parsi
 
 ## MCP
 
-`dblaunch mcp` serves the same operations over the Model Context Protocol (plan, deploy, verify, exec, list, destroy, versions, keywords). With Claude Code: `claude mcp add dblaunch -- dblaunch mcp`.
+`dblaunch mcp` serves the same operations over the Model Context Protocol (plan, deploy, verify, info, exec, list, destroy, versions, keywords).
+
+## More
+
+`instructions.md` in the repository has every keyword, every option and examples by scenario: https://github.com/zelmario/dblaunch/blob/main/instructions.md With Claude Code: `claude mcp add dblaunch -- dblaunch mcp`.

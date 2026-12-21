@@ -106,6 +106,21 @@ pg $BIN/psql -X -q -h /var/run/postgresql -tAc "SELECT 1 FROM pg_database WHERE 
 pg $RB -f "$RC" primary register --force >/tmp/dblaunch-repmgr.log 2>&1 || { cat /tmp/dblaunch-repmgr.log; exit 1; }
 `, sqlString(pass))
 			} else {
+				// The replica streams as "walreceiver" unless primary_conninfo
+				// names it, and repmgr then reports it as not attached.
+				fmt.Fprintf(&b, `cur=$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SHOW primary_conninfo")
+case "$cur" in
+*application_name=*) ;;
+*) printf "ALTER SYSTEM SET primary_conninfo = :'ci';\n" | pg $BIN/psql -X -q -h /var/run/postgresql -v ON_ERROR_STOP=1 -v ci="$cur application_name=%[1]s"
+   if [ "${MAJ%%%%.*}" -ge 13 ] 2>/dev/null; then pg $BIN/psql -X -q -h /var/run/postgresql -c "SELECT pg_reload_conf()" >/dev/null; else systemctl restart "$SVC"; fi
+   ok=0
+   for i in $(seq 1 100); do
+     [ "$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'" 2>/dev/null)" = 1 ] && { ok=1; break; }
+     sleep 0.3
+   done
+   [ $ok = 1 ] || { echo "%[1]s does not stream after setting application_name"; exit 1; } ;;
+esac
+`, n.Name)
 				b.WriteString(`ok=0
 for i in $(seq 1 100); do pg $RB -f "$RC" standby register --force >/tmp/dblaunch-repmgr.log 2>&1 && { ok=1; break; }; sleep 0.3; done
 [ $ok = 1 ] || { cat /tmp/dblaunch-repmgr.log; exit 1; }
@@ -152,9 +167,15 @@ func repmgrVerify(ctx context.Context, x *Ctx, node string, pg *plan.Component, 
 	return waitFor(ctx, 45*time.Second, 500*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, node, pgEnv(pgMajor(pg))+`RC=/etc/repmgr/$MAJ/repmgr.conf; [ -f "$RC" ] || RC=/etc/repmgr.conf
 RB=$BIN/repmgr; [ -x "$RB" ] || RB=$(command -v repmgr)
-pg $RB -f "$RC" cluster show --csv 2>&1 || true`)
+rc=0; pg $RB -f "$RC" cluster show --csv 2>&1 || rc=$?; echo "exit=$rc"
+pg $RB -f "$RC" cluster show 2>&1 | grep -E 'WARNING|  - ' || true`)
 		if err != nil {
 			return false, "", err
+		}
+		// cluster show exits 25 when it finds an issue, such as a standby
+		// that is not attached to its upstream.
+		if !strings.Contains(out, "exit=0") {
+			return false, "repmgr cluster show reports issues: " + strings.TrimSpace(out), nil
 		}
 		// --csv: node_id,upstream-ish status columns; count running nodes.
 		running := 0

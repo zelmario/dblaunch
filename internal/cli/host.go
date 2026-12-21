@@ -130,6 +130,11 @@ func execCmd(g *globals) *cobra.Command {
 			dargs = append(dargs, g.scope().Container(dsl.NodeName(idx)))
 			if len(command) == 0 {
 				command = []string{"/bin/bash", "--login"}
+			} else if osNode(dargs[len(dargs)-1]) {
+				// Run it in a login shell, as an interactive one would: the
+				// profile sets PGUSER, PBM_MONGODB_URI, PATRONICTL_CONFIG_FILE
+				// and PATH. "$@" passes the arguments through untouched.
+				command = append([]string{"/bin/bash", "-lc", `exec "$@"`, "bash"}, command...)
 			}
 			code, err := docker.Interactive(append(dargs, command...)...)
 			if err != nil {
@@ -274,4 +279,11 @@ removed first.`,
 	c.Flags().IntVar(&nodes, "nodes", 3, "k3d nodes")
 	c.Flags().StringVar(&version, "version", "latest", "everest chart version")
 	return c
+}
+
+// osNode reports whether a container is a real OS node (systemd, bash, the
+// profile dbLaunch writes), as opposed to a vendor image.
+func osNode(container string) bool {
+	out, err := docker.Run(context.Background(), "inspect", "-f", `{{index .Config.Labels "`+docker.LabelProvider+`"}}`, container)
+	return err == nil && strings.TrimSpace(out) == plan.ProviderOS
 }

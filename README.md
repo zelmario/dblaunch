@@ -75,7 +75,9 @@ $ dblaunch exec node1
 $ dblaunch destroy
 ```
 
-`dblaunch deploy help` lists every keyword and option. `dblaunch plan <deploy arguments>` shows what a deploy would create without creating anything.
+While a deploy runs, a status line shows the steps still running and for how long, so a first image build that downloads hundreds of MB never looks like a hang. When it finishes, deploy prints a summary of every node: its address, and each service's port, user, password and client command. `dblaunch info` prints it again.
+
+`dblaunch deploy help` lists every keyword and option. `instructions.md` explains the syntax, every option and examples by scenario. `dblaunch plan <deploy arguments>` shows what a deploy would create without creating anything.
 
 When you break a node on purpose while you reproduce a problem, `dblaunch playbook` configures the namespace again without recreating containers. It starts what is stopped and leaves running members alone, then runs `verify`:
 
@@ -90,8 +92,9 @@ Agents are first-class users:
 
 - `--json` on every command prints machine-readable output and structured errors.
 - `dblaunch plan` validates a deploy and shows what it would create, without creating anything.
+- `dblaunch info` gives every address, port, user and password of the environment.
 - `dblaunch verify` proves the environment works, with the failing check named and exit code 4.
-- `dblaunch mcp` serves the Model Context Protocol on stdio, with the tools plan, deploy, verify, exec, list, destroy, versions and keywords.
+- `dblaunch mcp` serves the Model Context Protocol on stdio, with the tools plan, deploy, verify, info, exec, list, destroy, versions and keywords.
 
 To use it from [Claude Code](https://claude.com/claude-code), add the MCP server, the skill, or both:
 
