@@ -199,22 +199,56 @@ func (g *Graph) Run(ctx context.Context, parallel int, events func(Event)) ([]Re
 		if s.Timeout > 0 {
 			sctx, cancel = context.WithTimeout(ctx, s.Timeout)
 		}
+		// Reports go out at most once a second. One that comes sooner is
+		// held and sent when the second is over, so the display always
+		// ends up on the latest one.
 		var (
-			rmu  sync.Mutex
-			last time.Time
-			prev string
+			rmu     sync.Mutex
+			last    time.Time
+			sent    string
+			pending string
+			timer   *time.Timer
+			done    bool
 		)
+		emit := func(d string) {
+			sent, last = d, time.Now()
+			events(Event{Time: last, Step: s.ID, Node: s.Node, Status: Progress, Detail: d})
+		}
 		sctx = context.WithValue(sctx, reporterKey{}, func(d string) {
 			rmu.Lock()
 			defer rmu.Unlock()
-			if d == prev || time.Since(last) < time.Second {
+			if done {
 				return
 			}
-			prev, last = d, time.Now()
-			events(Event{Time: last, Step: s.ID, Node: s.Node, Status: Progress, Detail: d})
+			if wait := time.Second - time.Since(last); wait > 0 {
+				pending = d
+				if timer == nil {
+					timer = time.AfterFunc(wait, func() {
+						rmu.Lock()
+						defer rmu.Unlock()
+						timer = nil
+						if !done && pending != "" && pending != sent {
+							emit(pending)
+						}
+						pending = ""
+					})
+				}
+				return
+			}
+			pending = ""
+			if d != sent {
+				emit(d)
+			}
 		})
 		t0 := time.Now()
 		err := s.Run(sctx)
+		// No report may follow the step's end.
+		rmu.Lock()
+		done = true
+		if timer != nil {
+			timer.Stop()
+		}
+		rmu.Unlock()
 		if cancel != nil {
 			if errors.Is(sctx.Err(), context.DeadlineExceeded) && err != nil {
 				err = fmt.Errorf("timed out after %v: %w", s.Timeout, err)
