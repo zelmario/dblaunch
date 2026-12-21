@@ -322,7 +322,7 @@ func patroniStartScript(n *plan.Node, pg, c *plan.Component, members []string, a
 	b.WriteString(pgEnv(pgMajor(pg)))
 	// A rerun (playbook) must not wipe a member that runs: the script
 	// below starts from an empty data directory.
-	b.WriteString("if systemctl is-active --quiet patroni && curl -sf -o /dev/null http://127.0.0.1:8008/health; then exit 0; fi\n")
+	b.WriteString("if systemctl is-active --quiet patroni && curl -m 15 -sf -o /dev/null http://127.0.0.1:8008/health; then exit 0; fi\n")
 	fmt.Fprintf(&b, `export ETCDCTL_API=3
 ok=0
 for i in $(seq 1 600); do etcdctl --endpoints=http://127.0.0.1:2379 endpoint health >/dev/null 2>&1 && { ok=1; break; }; sleep 0.1; done
@@ -384,7 +384,7 @@ func patroniList(ctx context.Context, x *Ctx, node string) ([]patroniMember, err
 func patroniWait(ctx context.Context, x *Ctx, node, root string, standby bool) error {
 	leader := node == root
 	return waitFor(ctx, 4*time.Minute, 300*time.Millisecond, func(ctx context.Context) (bool, string, error) {
-		out, err := x.Exec(ctx, node, "curl -s http://127.0.0.1:8008/patroni || true")
+		out, err := x.Exec(ctx, node, "curl -m 15 -s http://127.0.0.1:8008/patroni || true")
 		if err != nil {
 			return false, err.Error(), nil
 		}

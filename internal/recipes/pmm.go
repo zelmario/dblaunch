@@ -69,22 +69,31 @@ func pmmServerSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	inner := pmmServerPort(c)
 	pass := c.Get("password")
 	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 6 * time.Minute,
+		// PMM Server starts a dozen services; on a busy host (an image
+		// build running next to it) Grafana can crash and restart several
+		// times first. Every request has its own timeout, and the waits
+		// are deadlines in seconds, so a slow start fails with a reason
+		// instead of being killed.
+		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 16 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`ok=0
-for i in $(seq 1 1500); do
-  curl -skf https://127.0.0.1:%[1]s/v1/server/readyz >/dev/null 2>&1 && { ok=1; break; }
-  curl -skf https://127.0.0.1:%[1]s/v1/readyz >/dev/null 2>&1 && { ok=1; break; }
-  sleep 0.2
-done
-[ $ok = 1 ] || { echo "PMM Server was not ready after 5 minutes"; exit 1; }
-for i in $(seq 1 60); do
-  curl -skf -u admin:%[2]s https://127.0.0.1:%[1]s/graph/api/user >/dev/null 2>&1 && exit 0
-  change-admin-password %[3]s >/dev/null 2>&1 || grafana cli --homepath /usr/share/grafana admin reset-admin-password %[3]s >/dev/null 2>&1 || true
+			script := fmt.Sprintf(`c() { curl -sk --connect-timeout 3 -m 10 -o /dev/null -w '%%{http_code}' "$@" 2>/dev/null; }
+end=$((SECONDS + 720))
+until [ "$(c https://127.0.0.1:%[1]s/v1/server/readyz)" = 200 ] || [ "$(c https://127.0.0.1:%[1]s/v1/readyz)" = 200 ]; do
+  [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after 12 minutes"; exit 1; }
   sleep 1
 done
-echo "the admin login did not work"; exit 1
+# PMM_ADMIN_PASSWORD sets the password; reset it only if logins keep failing.
+end=$((SECONDS + 180)); reset=$((SECONDS + 30))
+until [ "$(c -u admin:%[2]s https://127.0.0.1:%[1]s/graph/api/user)" = 200 ]; do
+  [ $SECONDS -lt $end ] || { echo "PMM Server is up but the admin login fails"; exit 1; }
+  if [ $SECONDS -ge $reset ]; then
+    timeout 30 change-admin-password %[3]s >/dev/null 2>&1 || timeout 30 grafana cli --homepath /usr/share/grafana admin reset-admin-password %[3]s >/dev/null 2>&1 || true
+    reset=$((SECONDS + 30))
+  fi
+  sleep 1
+done
 `, inner, shellQuote(pass), shellQuote(pass))
+			engine.Report(ctx, "waiting for PMM Server to initialize: 20 s on an idle host, up to 10 min on a busy one")
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
@@ -94,7 +103,7 @@ echo "the admin login did not work"; exit 1
 func pmmServerChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	inner := pmmServerPort(c)
 	return []Check{{Name: "admin logs in to PMM Server", Run: func(ctx context.Context) error {
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf("curl -skf -u admin:%s https://127.0.0.1:%s/graph/api/user >/dev/null",
+		_, err := x.Exec(ctx, n.Name, fmt.Sprintf("curl -skf -m 10 -u admin:%s https://127.0.0.1:%s/graph/api/user >/dev/null",
 			shellQuote(c.Get("password")), inner))
 		return err
 	}}}
@@ -179,20 +188,20 @@ func pmmClientSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	deps, add := pmmService(x, n, pass)
 	deps = append(deps, BootStep(n.Name), StepID(srvNode, "pmm-server", "configure"))
 	g.Add(engine.Step{
-		ID: configure, Node: n.Name, Deps: deps, Timeout: 5 * time.Minute,
+		ID: configure, Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,
 		Run: func(ctx context.Context) error {
 			u := fmt.Sprintf("https://admin:%s@%s", url.QueryEscape(pass), hostport)
 			script := fmt.Sprintf(`systemctl enable --now pmm-agent >/dev/null 2>&1 || true
 ok=0
 for i in $(seq 1 10); do
-  out=$(pmm-admin config --server-insecure-tls --server-url=%s --force 2>&1) && { ok=1; break; }
+  out=$(timeout 60 pmm-admin config --server-insecure-tls --server-url=%s --force 2>&1) && { ok=1; break; }
   echo "$out" | grep -q 'already exists' && { ok=1; break; }
   sleep 2
 done
 [ $ok = 1 ] || { echo "$out" | tail -5; exit 1; }
 `, shellQuote(u))
 			if add != "" {
-				script += fmt.Sprintf(`for i in $(seq 1 10); do out=$(%s 2>&1) && break; echo "$out" | grep -q 'already exists' && break; sleep 2; done
+				script += fmt.Sprintf(`for i in $(seq 1 10); do out=$(timeout 60 %s 2>&1) && break; echo "$out" | grep -q 'already exists' && break; sleep 2; done
 pmm-admin list | grep -q %s || { echo "$out" | tail -5; exit 1; }
 `, add, shellQuote(n.Name+"-"))
 			}
@@ -221,7 +230,7 @@ func pmmClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		}
 		// Ask the server, not the agent: the service is registered there.
 		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`for i in $(seq 1 30); do
-  out=$(curl -skf -u admin:%[1]s https://%[2]s/v1/inventory/services 2>/dev/null || curl -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/Services/List 2>/dev/null)
+  out=$(curl -skf -m 10 -u admin:%[1]s https://%[2]s/v1/inventory/services 2>/dev/null || curl -skf -m 10 -u admin:%[1]s -X POST https://%[2]s/v1/inventory/Services/List 2>/dev/null)
   echo "$out" | grep -q %[3]s && exit 0
   sleep 1
 done

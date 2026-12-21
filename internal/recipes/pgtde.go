@@ -189,7 +189,7 @@ func pgTDESteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, after 
 		// Patroni owns the server: restart it through Patroni, and wait
 		// until it leads again.
 		restart = fmt.Sprintf(`runuser -u postgres -- patronictl -c /etc/patroni/patroni.yml restart %[1]s %[2]s --force >/dev/null
-for i in $(seq 1 600); do curl -sf -o /dev/null http://127.0.0.1:8008/primary && break; sleep 0.1; done`, shellQuote(p.Get("cluster")), n.Name)
+for i in $(seq 1 600); do curl -m 15 -sf -o /dev/null http://127.0.0.1:8008/primary && break; sleep 0.1; done`, shellQuote(p.Get("cluster")), n.Name)
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "tde"), Node: n.Name, Deps: []string{after}, Timeout: 3 * time.Minute,

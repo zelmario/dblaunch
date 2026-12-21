@@ -171,7 +171,7 @@ haproxy -v >/dev/null
 // haproxyWaitUp waits until the stats page shows want backends UP.
 func haproxyWaitUp(ctx context.Context, x *Ctx, node string, want int) error {
 	return waitFor(ctx, 90*time.Second, 500*time.Millisecond, func(ctx context.Context) (bool, string, error) {
-		out, err := x.Exec(ctx, node, `curl -s 'http://127.0.0.1:8404/stats;csv' | awk -F, '$1=="mysql-cluster" && $2!="FRONTEND" && $2!="BACKEND" {print $2, $18}'`)
+		out, err := x.Exec(ctx, node, `curl -m 15 -s 'http://127.0.0.1:8404/stats;csv' | awk -F, '$1=="mysql-cluster" && $2!="FRONTEND" && $2!="BACKEND" {print $2, $18}'`)
 		if err != nil {
 			return false, "", err
 		}

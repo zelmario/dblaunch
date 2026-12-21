@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net"
 	"os/exec"
 	"sort"
 	"strings"
@@ -42,12 +43,70 @@ func EnsureNetwork(ctx context.Context, s docker.Scope) error {
 	if strings.TrimSpace(out) != "" {
 		return nil
 	}
-	_, err = docker.Run(ctx, "network", "create", "--label", docker.LabelUser+"="+s.User,
-		"--label", docker.LabelNamespace+"="+s.Namespace, s.Network())
-	if err != nil && strings.Contains(err.Error(), "already exists") {
-		return nil
+	create := func(extra ...string) error {
+		a := append([]string{"network", "create", "--label", docker.LabelUser + "=" + s.User,
+			"--label", docker.LabelNamespace + "=" + s.Namespace}, extra...)
+		_, err := docker.Run(ctx, append(a, s.Network())...)
+		if err != nil && strings.Contains(err.Error(), "already exists") {
+			return nil
+		}
+		return err
 	}
-	return err
+	err = create()
+	if err == nil || !poolsExhausted(err) {
+		return err
+	}
+	// Docker hands out about 30 networks from its default pools, and hosts
+	// that keep many environments (other tools' included) run out. Pick a
+	// free /24 ourselves.
+	subnet, ferr := freeSubnet(ctx)
+	if ferr != nil {
+		return fmt.Errorf("%w (and no free subnet: %v)", err, ferr)
+	}
+	return create("--subnet", subnet)
+}
+
+func poolsExhausted(err error) bool {
+	m := err.Error()
+	return strings.Contains(m, "fully subnetted") || strings.Contains(m, "non-overlapping IPv4 address pool")
+}
+
+// freeSubnet returns a /24 in 10.213.0.0/16 to 10.220.0.0/16 that no
+// Docker network uses.
+func freeSubnet(ctx context.Context) (string, error) {
+	out, err := docker.Run(ctx, "network", "ls", "-q")
+	if err != nil {
+		return "", err
+	}
+	var used []*net.IPNet
+	if ids := strings.Fields(out); len(ids) > 0 {
+		out, err = docker.Run(ctx, append([]string{"network", "inspect", "-f", "{{range .IPAM.Config}}{{.Subnet}} {{end}}"}, ids...)...)
+		if err != nil {
+			return "", err
+		}
+		for _, c := range strings.Fields(out) {
+			if _, n, err := net.ParseCIDR(c); err == nil {
+				used = append(used, n)
+			}
+		}
+	}
+	for b := 213; b <= 220; b++ {
+		for c := 0; c < 256; c++ {
+			cand := fmt.Sprintf("10.%d.%d.0/24", b, c)
+			_, n, _ := net.ParseCIDR(cand)
+			free := true
+			for _, u := range used {
+				if u.Contains(n.IP) || n.Contains(u.IP) {
+					free = false
+					break
+				}
+			}
+			if free {
+				return cand, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("every /24 of 10.213.0.0 to 10.220.255.0 is in use")
 }
 
 // Create starts a node container.

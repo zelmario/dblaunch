@@ -240,7 +240,7 @@ DBLAUNCH_UNIT
 systemctl daemon-reload
 fi
 systemctl enable --now orchestrator >/dev/null 2>&1 || { journalctl -u orchestrator --no-pager | tail -15; exit 1; }
-for i in $(seq 1 300); do curl -sf http://127.0.0.1:3000/api/clusters >/dev/null && break; sleep 0.1; done
+for i in $(seq 1 300); do curl -m 15 -sf http://127.0.0.1:3000/api/clusters >/dev/null && break; sleep 0.1; done
 `, shellQuote(c.Get("user")), shellQuote(c.Get("password")))
 			if _, err := x.Exec(ctx, n.Name, script); err != nil {
 				return err
@@ -257,7 +257,7 @@ for i in $(seq 1 300); do curl -sf http://127.0.0.1:3000/api/clusters >/dev/null
 // lists them all.
 func orchestratorDiscover(ctx context.Context, x *Ctx, node string, instances []string) error {
 	return waitFor(ctx, 2*time.Minute, time.Second, func(ctx context.Context) (bool, string, error) {
-		out, err := x.Exec(ctx, node, "curl -sf http://127.0.0.1:3000/api/all-instances | jq -r '.[].Key.Hostname' 2>/dev/null || true")
+		out, err := x.Exec(ctx, node, "curl -m 15 -sf http://127.0.0.1:3000/api/all-instances | jq -r '.[].Key.Hostname' 2>/dev/null || true")
 		if err != nil {
 			return false, "", err
 		}
@@ -269,7 +269,7 @@ func orchestratorDiscover(ctx context.Context, x *Ctx, node string, instances []
 		for _, i := range instances {
 			if !seen[i] {
 				missing = append(missing, i)
-				_, _ = x.Exec(ctx, node, "curl -sf http://127.0.0.1:3000/api/discover/"+i+"/3306 >/dev/null || true")
+				_, _ = x.Exec(ctx, node, "curl -m 15 -sf http://127.0.0.1:3000/api/discover/"+i+"/3306 >/dev/null || true")
 			}
 		}
 		if len(missing) == 0 {
@@ -283,7 +283,7 @@ func orchestratorChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	src := c.Get("master")
 	if src == "" {
 		return []Check{{Name: "Orchestrator API answers on 3000", Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, "curl -sf http://127.0.0.1:3000/api/clusters >/dev/null")
+			_, err := x.Exec(ctx, n.Name, "curl -m 15 -sf http://127.0.0.1:3000/api/clusters >/dev/null")
 			return err
 		}}}
 	}

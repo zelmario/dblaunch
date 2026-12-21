@@ -149,7 +149,7 @@ func pmmFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	ctr := pmmFastContainer(x, n, c)
 	ref := ImageRef(fastRegistry[c.Keyword], c, "")
 	g.Add(engine.Step{
-		ID: configure, Node: n.Name, Deps: deps, Timeout: 6 * time.Minute,
+		ID: configure, Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,
 		Run: func(ctx context.Context) error {
 			if !main {
 				if err := pullMissing(ctx, ref); err != nil {
@@ -174,7 +174,7 @@ func pmmFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			if add != "" {
 				script += fmt.Sprintf(`ok=0
 for i in $(seq 1 60); do
-  out=$(%s 2>&1) && { ok=1; break; }
+  out=$(timeout 60 %s 2>&1) && { ok=1; break; }
   echo "$out" | grep -q 'already exists' && { ok=1; break; }
   sleep 2
 done
@@ -240,7 +240,7 @@ func pmmFastChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			return err
 		}
 		_, err := node.Exec(ctx, ctr, fmt.Sprintf(`for i in $(seq 1 30); do
-  out=$(curl -skf -u admin:%[1]s https://%[2]s/v1/inventory/%[5]s 2>/dev/null || curl -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/%[6]s/List 2>/dev/null)
+  out=$(curl -m 15 -skf -u admin:%[1]s https://%[2]s/v1/inventory/%[5]s 2>/dev/null || curl -m 15 -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/%[6]s/List 2>/dev/null)
   echo "$out" | grep -Eq %[3]s && exit 0
   sleep 1
 done

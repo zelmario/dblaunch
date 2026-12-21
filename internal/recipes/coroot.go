@@ -142,16 +142,16 @@ func corootServerSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
 // corootLogin waits for Coroot and logs in as admin; later commands use
 // the cookie jar and $P, the first project's id.
 const corootLogin = `C=http://127.0.0.1:8080; J=/tmp/dblaunch-coroot.jar
-for i in $(seq 1 600); do curl -sf $C/health >/dev/null 2>&1 && break; sleep 0.2; done
+for i in $(seq 1 600); do curl -m 15 -sf $C/health >/dev/null 2>&1 && break; sleep 0.2; done
 ok=0
 for i in $(seq 1 120); do
-  curl -sf -c $J -H 'Content-Type: application/json' -d '{"email":"` + corootAdmin + `","password":"` + corootPassword + `"}' $C/api/login >/dev/null 2>&1 && { ok=1; break; }
+  curl -m 15 -sf -c $J -H 'Content-Type: application/json' -d '{"email":"` + corootAdmin + `","password":"` + corootPassword + `"}' $C/api/login >/dev/null 2>&1 && { ok=1; break; }
   sleep 0.5
 done
 [ $ok = 1 ] || { echo "cannot log in to Coroot as admin"; exit 1; }
 P=""
 for i in $(seq 1 120); do
-  P=$(curl -sf -b $J $C/api/user | grep -o '"projects":\[{"id":"[^"]*"' | sed 's/.*"id":"//; s/"$//')
+  P=$(curl -m 15 -sf -b $J $C/api/user | grep -o '"projects":\[{"id":"[^"]*"' | sed 's/.*"id":"//; s/"$//')
   [ -n "$P" ] && break; sleep 0.5
 done
 [ -n "$P" ] || { echo "Coroot has no project"; exit 1; }
@@ -212,7 +212,7 @@ func corootApp(container string) string {
 	return corootLogin + fmt.Sprintf(`A="$P:_:Unknown:%[1]s"
 ok=0
 for i in $(seq 1 240); do
-  curl -sf -b $J "$C/api/project/$P/overview/applications?from=now-1h&to=now" | grep -q "\"id\":\"$A\"" && { ok=1; break; }
+  curl -m 15 -sf -b $J "$C/api/project/$P/overview/applications?from=now-1h&to=now" | grep -q "\"id\":\"$A\"" && { ok=1; break; }
   sleep 1
 done
 [ $ok = 1 ] || { echo "Coroot does not list %[1]s after 4 minutes"; exit 1; }
@@ -257,7 +257,7 @@ pg $BIN/psql -X -q -h /var/run/postgresql -c 'CREATE EXTENSION IF NOT EXISTS pg_
 			}
 			body, _ := json.Marshal(map[string]any{"type": t.Type, "port": t.Port, "enabled": true,
 				"credentials": map[string]string{"username": t.User, "password": t.Pass}})
-			_, err := x.Exec(ctx, srv, corootApp(x.Container(n.Name))+fmt.Sprintf(`out=$(curl -s -w '\n%%{http_code}' -b $J -H 'Content-Type: application/json' -d %s "$C/api/project/$P/app/$A/instrumentation/%s")
+			_, err := x.Exec(ctx, srv, corootApp(x.Container(n.Name))+fmt.Sprintf(`out=$(curl -m 15 -s -w '\n%%{http_code}' -b $J -H 'Content-Type: application/json' -d %s "$C/api/project/$P/app/$A/instrumentation/%s")
 [ "$(echo "$out" | tail -1)" = 200 ] || { echo "Coroot refused the %s credentials: $out"; exit 1; }
 `, shellQuote(string(body)), t.Type, t.Type))
 			return err
@@ -282,7 +282,7 @@ func corootClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		_, err := x.Exec(ctx, srv, corootApp(x.Container(n.Name))+fmt.Sprintf(`ip=$(getent hosts %[4]s | awk '{print $1; exit}')
 [ -n "$ip" ] || { echo "cannot resolve %[4]s"; exit 1; }
 for i in $(seq 1 150); do
-  curl -sf "http://%[1]s:9090/api/v1/query" --data-urlencode "query=%[2]s{address=\"$ip:%[3]s\"} == 1" | grep -q '"value"' && exit 0
+  curl -m 15 -sf "http://%[1]s:9090/api/v1/query" --data-urlencode "query=%[2]s{address=\"$ip:%[3]s\"} == 1" | grep -q '"value"' && exit 0
   sleep 1
 done
 echo "Prometheus has no %[2]s == 1 for $ip:%[3]s after 150 s"; exit 1

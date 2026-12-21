@@ -117,7 +117,7 @@ mkdir -p /etc/systemd/system/xinetd.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/sbin/xinetd -stayalive -pidfile /var/run/xinetd.pid\n' > /etc/systemd/system/xinetd.service.d/dblaunch.conf
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable xinetd >/dev/null 2>&1; systemctl restart xinetd >/dev/null 2>&1
-for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
+for i in $(seq 1 50); do curl -m 15 -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
 echo "clustercheck does not answer on 9200"; exit 1
 `
 	}
@@ -140,7 +140,7 @@ User=nobody
 DBLAUNCH_UNIT
 systemctl daemon-reload
 systemctl enable --now mysqlchk.socket >/dev/null 2>&1
-for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
+for i in $(seq 1 50); do curl -m 15 -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
 echo "clustercheck does not answer on 9200"; exit 1
 `
 }
@@ -445,7 +445,7 @@ func pxcChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	}
 	if c.Has("clustercheck") {
 		checks = append(checks, Check{Name: "clustercheck answers 200 on port 9200", Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, "curl -sf -o /dev/null http://127.0.0.1:9200/")
+			_, err := x.Exec(ctx, n.Name, "curl -m 15 -sf -o /dev/null http://127.0.0.1:9200/")
 			return err
 		}})
 	}

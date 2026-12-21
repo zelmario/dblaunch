@@ -158,7 +158,7 @@ cat > /etc/mongot/mongot.yml <<'DBLAUNCH_MONGOT'
 chown root:$u /etc/mongot/mongot.yml; chmod 640 /etc/mongot/mongot.yml
 systemctl enable mongot >/dev/null 2>&1; systemctl restart mongot
 for i in $(seq 1 600); do
-  curl -sf http://127.0.0.1:%[3]s/health 2>/dev/null | grep -q SERVING && exit 0
+  curl -m 15 -sf http://127.0.0.1:%[3]s/health 2>/dev/null | grep -q SERVING && exit 0
   sleep 0.2
 done
 echo "mongot is not SERVING after 2 minutes"; journalctl -u mongot --no-pager | tail -20; exit 1
@@ -175,7 +175,7 @@ func mongotChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		if err != nil {
 			return err
 		}
-		_, err := x.Exec(ctx, n.Name, "curl -sf http://127.0.0.1:"+mongotHealth+"/health | grep -q SERVING")
+		_, err := x.Exec(ctx, n.Name, "curl -m 15 -sf http://127.0.0.1:"+mongotHealth+"/health | grep -q SERVING")
 		return err
 	}}}
 	if err != nil || m.Get("master") != "" {
