@@ -151,7 +151,7 @@ done
 [ $ok = 1 ] || { echo "cannot log in to Coroot as admin"; exit 1; }
 P=""
 for i in $(seq 1 120); do
-  P=$(curl -m 15 -sf -b $J $C/api/user | grep -o '"projects":\[{"id":"[^"]*"' | sed 's/.*"id":"//; s/"$//')
+  P=$(curl -m 15 -sf -b $J $C/api/user | grep -o '"projects":\[{"id":"[^"]*"' | sed 's/.*"id":"//; s/"$//') || true
   [ -n "$P" ] && break; sleep 0.5
 done
 [ -n "$P" ] || { echo "Coroot has no project"; exit 1; }
@@ -257,7 +257,7 @@ pg $BIN/psql -X -q -h /var/run/postgresql -c 'CREATE EXTENSION IF NOT EXISTS pg_
 			}
 			body, _ := json.Marshal(map[string]any{"type": t.Type, "port": t.Port, "enabled": true,
 				"credentials": map[string]string{"username": t.User, "password": t.Pass}})
-			_, err := x.Exec(ctx, srv, corootApp(x.Container(n.Name))+fmt.Sprintf(`out=$(curl -m 15 -s -w '\n%%{http_code}' -b $J -H 'Content-Type: application/json' -d %s "$C/api/project/$P/app/$A/instrumentation/%s")
+			_, err := x.Exec(ctx, srv, corootApp(x.Container(n.Name))+fmt.Sprintf(`out=$(curl -m 15 -s -w '\n%%{http_code}' -b $J -H 'Content-Type: application/json' -d %s "$C/api/project/$P/app/$A/instrumentation/%s") || true
 [ "$(echo "$out" | tail -1)" = 200 ] || { echo "Coroot refused the %s credentials: $out"; exit 1; }
 `, shellQuote(string(body)), t.Type, t.Type))
 			return err

@@ -239,10 +239,11 @@ func pmmFastChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		if err != nil {
 			return err
 		}
-		_, err := node.Exec(ctx, ctr, fmt.Sprintf(`for i in $(seq 1 30); do
-  out=$(curl -m 15 -skf -u admin:%[1]s https://%[2]s/v1/inventory/%[5]s 2>/dev/null || curl -m 15 -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/%[6]s/List 2>/dev/null)
+		_, err := node.Exec(ctx, ctr, fmt.Sprintf(`end=$((SECONDS + 100))
+while [ $SECONDS -lt $end ]; do
+  out=$(curl -m 20 -skf -u admin:%[1]s https://%[2]s/v1/inventory/%[5]s 2>/dev/null || curl -m 20 -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/%[6]s/List 2>/dev/null) || true
   echo "$out" | grep -Eq %[3]s && exit 0
-  sleep 1
+  sleep 2
 done
 echo "the server does not list %[4]s"; exit 1
 `, shellQuote(pass), hostport, shellQuote(`"`+field+`": ?"`+regexp.QuoteMeta(want)), want, api, strings.ToUpper(api[:1])+api[1:]))

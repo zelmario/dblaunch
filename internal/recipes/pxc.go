@@ -348,7 +348,7 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 		// mysqld answers ping before wsrep is ready, and SQL then fails
 		// with ERROR 1047 (seen when the image already holds a state).
 		b.WriteString(`for i in $(seq 1 600); do
-  s=$( (mysql --no-defaults -uroot -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null || mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null) | awk '{print $2}')
+  s=$( (mysql --no-defaults -uroot -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null || mysql -NBe "SHOW GLOBAL STATUS LIKE 'wsrep_ready'" 2>/dev/null) | awk '{print $2}') || true
   [ "$s" = ON ] && break; sleep 0.1
 done
 `)

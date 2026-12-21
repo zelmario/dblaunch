@@ -64,6 +64,13 @@ func buildReporter(ctx context.Context) func(string) {
 		if skipBuildLine(text) {
 			return
 		}
+		switch text {
+		case "Downloading Packages:":
+			// dnf prints nothing more until a package is complete.
+			text = "downloading packages from the vendor repository (each one is listed when complete)"
+		case "Running transaction":
+			text = "installing the packages"
+		}
 		engine.Report(ctx, "building the image, "+step+": "+text)
 	}
 }

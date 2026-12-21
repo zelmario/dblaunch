@@ -74,26 +74,35 @@ func pmmServerSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		// times first. Every request has its own timeout, and the waits
 		// are deadlines in seconds, so a slow start fails with a reason
 		// instead of being killed.
-		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 16 * time.Minute,
+		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 25 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`c() { curl -sk --connect-timeout 3 -m 10 -o /dev/null -w '%%{http_code}' "$@" 2>/dev/null; }
+			script := fmt.Sprintf(`# c prints the HTTP status, 000 when there is no answer; it never fails,
+# since the script runs under bash -e.
+c() { curl -sk --connect-timeout 5 -m 20 -o /dev/null -w '%%{http_code}' "$@" 2>/dev/null || true; }
+diag() { supervisorctl status 2>/dev/null | grep -v RUNNING || true; tail -n 5 /srv/logs/grafana.log 2>/dev/null || true; }
 end=$((SECONDS + 720))
 until [ "$(c https://127.0.0.1:%[1]s/v1/server/readyz)" = 200 ] || [ "$(c https://127.0.0.1:%[1]s/v1/readyz)" = 200 ]; do
-  [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after 12 minutes"; exit 1; }
+  [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after 12 minutes"; diag; exit 1; }
   sleep 1
 done
-# PMM_ADMIN_PASSWORD sets the password; reset it only if logins keep failing.
-end=$((SECONDS + 180)); reset=$((SECONDS + 30))
-until [ "$(c -u admin:%[2]s https://127.0.0.1:%[1]s/graph/api/user)" = 200 ]; do
-  [ $SECONDS -lt $end ] || { echo "PMM Server is up but the admin login fails"; exit 1; }
-  if [ $SECONDS -ge $reset ]; then
-    timeout 30 change-admin-password %[3]s >/dev/null 2>&1 || timeout 30 grafana cli --homepath /usr/share/grafana admin reset-admin-password %[3]s >/dev/null 2>&1 || true
-    reset=$((SECONDS + 30))
+# PMM_ADMIN_PASSWORD sets the password. change-admin-password restarts
+# Grafana, so it runs only when the password is wrong (401), never while
+# Grafana is still starting (502, timeouts): resetting then restarts it
+# again and again on a slow host.
+end=$((SECONDS + 600)); resets=0
+while :; do
+  code=$(c -u admin:%[2]s https://127.0.0.1:%[1]s/graph/api/user)
+  [ "$code" = 200 ] && exit 0
+  [ $SECONDS -lt $end ] || { echo "PMM Server is up but the admin login fails (HTTP $code)"; diag; exit 1; }
+  if [ "$code" = 401 ] && [ $resets -lt 3 ]; then
+    resets=$((resets + 1))
+    timeout 60 change-admin-password %[3]s >/dev/null 2>&1 || timeout 60 grafana cli --homepath /usr/share/grafana admin reset-admin-password %[3]s >/dev/null 2>&1 || true
+    sleep 15
   fi
-  sleep 1
+  sleep 2
 done
 `, inner, shellQuote(pass), shellQuote(pass))
-			engine.Report(ctx, "waiting for PMM Server to initialize: 20 s on an idle host, up to 10 min on a busy one")
+			engine.Report(ctx, "waiting for PMM Server to initialize: 20 s on an idle host, 10 minutes or more on a busy one")
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
@@ -103,8 +112,13 @@ done
 func pmmServerChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	inner := pmmServerPort(c)
 	return []Check{{Name: "admin logs in to PMM Server", Run: func(ctx context.Context) error {
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf("curl -skf -m 10 -u admin:%s https://127.0.0.1:%s/graph/api/user >/dev/null",
-			shellQuote(c.Get("password")), inner))
+		// A busy host can make PMM answer slowly: retry for 100 s.
+		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 100))
+while [ $SECONDS -lt $end ]; do
+  curl -skf -m 20 -o /dev/null -u admin:%s https://127.0.0.1:%s/graph/api/user && exit 0
+  sleep 2
+done
+echo "admin cannot log in to PMM Server"; exit 1`, shellQuote(c.Get("password")), inner))
 		return err
 	}}}
 }
@@ -229,10 +243,11 @@ func pmmClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			want = n.Name + "-"
 		}
 		// Ask the server, not the agent: the service is registered there.
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`for i in $(seq 1 30); do
-  out=$(curl -skf -m 10 -u admin:%[1]s https://%[2]s/v1/inventory/services 2>/dev/null || curl -skf -m 10 -u admin:%[1]s -X POST https://%[2]s/v1/inventory/Services/List 2>/dev/null)
+		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 100))
+while [ $SECONDS -lt $end ]; do
+  out=$(curl -skf -m 20 -u admin:%[1]s https://%[2]s/v1/inventory/services 2>/dev/null || curl -skf -m 20 -u admin:%[1]s -X POST https://%[2]s/v1/inventory/Services/List 2>/dev/null) || true
   echo "$out" | grep -q %[3]s && exit 0
-  sleep 1
+  sleep 2
 done
 echo "the server does not list %[4]s"; exit 1
 `, shellQuote(pass), hostport, shellQuote(want), n.Name))

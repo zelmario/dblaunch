@@ -1,6 +1,8 @@
 package images
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
@@ -176,6 +178,39 @@ func LayerDockerfile(o OS, base string, installs []Install, present map[string]b
 			if pm == "dnf" && len(mods) > 0 {
 				// The OS ships its own module streams of these products.
 				disable = fmt.Sprintf("(dnf -y -q module disable %s 2>/dev/null || true) && \\\n    ", strings.Join(mods, " "))
+			}
+			if pm == "dnf" && (o.Name == "el8" || o.Name == "el9") {
+				// The dnf cache is shared by every build on the host and
+				// locked while in use, so node images that install on
+				// different parents (pmm-client next to five databases)
+				// waited for each other's whole install. Only the
+				// download holds the shared cache: it goes to a directory
+				// of this layer's own, and the install runs from there
+				// with no lock. dnf takes packages already in the shared
+				// cache from it, so each is downloaded once per host.
+				sum := sha256.Sum256([]byte(o.Name + "|" + base + "|" + pk))
+				own := "dblaunch-pkgs-" + hex.EncodeToString(sum[:8])
+				// One dnf cache per vendor repository: installs from
+				// different vendors download at the same time, and the
+				// ones from the same repository (pmm-client on every
+				// node) share their packages.
+				var keys []string
+				for _, in := range installs {
+					if in.Repo.BaseURL != "" {
+						keys = append(keys, RepoKey(in.Repo))
+					}
+				}
+				sort.Strings(keys)
+				rs := sha256.Sum256([]byte(o.Name + "|" + strings.Join(keys, ",")))
+				cacheID := "dblaunch-dnf-" + hex.EncodeToString(rs[:8])
+				fmt.Fprintf(&b, "RUN --mount=type=cache,id=%s,target=/var/cache/dnf,sharing=locked \\\n", cacheID)
+				fmt.Fprintf(&b, ""+
+					"    --mount=type=cache,id=%[3]s,target=/var/tmp/dblaunch-pkgs,sharing=locked \\\n"+
+					"    %[2]srm -rf /var/tmp/dblaunch-pkgs/* && dnf -y --setopt=keepcache=1 install --downloadonly --downloaddir=/var/tmp/dblaunch-pkgs %[1]s\n", pk, disable, own)
+				fmt.Fprintf(&b, "RUN --mount=type=cache,id=%[1]s,target=/var/tmp/dblaunch-pkgs,sharing=locked \\\n"+
+					"    if ls /var/tmp/dblaunch-pkgs/*.rpm >/dev/null 2>&1; then PERCONA_TELEMETRY_DISABLE=1 dnf -y --disablerepo='*' install /var/tmp/dblaunch-pkgs/*.rpm; fi && \\\n"+
+					"    rm -rf /var/tmp/dblaunch-pkgs/*\n", own)
+				break
 			}
 			fmt.Fprintf(&b, "RUN --mount=type=cache,target=/var/cache/%[1]s,sharing=locked \\\n"+
 				"    %[3]sPERCONA_TELEMETRY_DISABLE=1 %[1]s -y --setopt=keepcache=1 install %[2]s\n", pm, pk, disable)
