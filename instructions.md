@@ -54,7 +54,7 @@ $ dblaunch update
 Version catalogue updated: 18 products, 23870 releases, generated 2026-12-21 16:11 UTC.
 ```
 
-A GitHub Action regenerates the catalogue every night from the vendor repositories. New patch releases reach you with `dblaunch update`. A new dbLaunch release (new keywords, options or fixes) needs a new binary, and `dblaunch update` tells you when one exists.
+A GitHub Action regenerates the catalogue every night from the vendor repositories. New patch releases reach you with `dblaunch update`. A new dbLaunch release (new keywords, options or fixes) needs a new binary. `dblaunch update` also installs it: it downloads the release for your OS and CPU, checks its SHA-256 against `checksums.txt`, runs the new binary once and only then replaces the old one. `dblaunch update --catalog-only` leaves the binary alone. When the binary sits in a directory you cannot write, such as `/usr/local/bin`, it says so and keeps the old one.
 
 ## Command anatomy
 
@@ -257,7 +257,7 @@ Output omitted
 - `--all` lists each version with the OS and architectures it exists for.
 - An unpinned keyword deploys the newest `lts` series (else `ga`). `preview` and `eol` series deploy only when you name them, for example `psmdb:4.4`.
 
-- Versions come from the version catalogue, read from the vendor repositories. Each binary carries the catalogue of its build day. `dblaunch update` downloads the newest one.
+- Versions come from the version catalogue, read from the vendor repositories. Each binary carries the catalogue of its build day. `dblaunch update` downloads the newest one, and the newest dblaunch release when there is one.
 - A version is resolved for the node's OS and CPU. When a release does not exist there, the deploy stops before creating anything, with exit code 7 and the platforms that do have it.
 - PMM client versions carry the package release: `pmm-client:3.7.0-7`.
 

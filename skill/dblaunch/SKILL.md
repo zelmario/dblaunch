@@ -103,7 +103,7 @@ With `--json`, errors are structured: read the code and message instead of parsi
 
 ## Versions
 
-`dblaunch update` downloads the newest version catalogue, regenerated every night from the vendor repositories. Run it when a release the user names is missing from `dblaunch versions <keyword>`.
+`dblaunch update` downloads the newest version catalogue, regenerated every night from the vendor repositories, and replaces the binary when a newer dblaunch release exists (`--catalog-only` skips that). Run it when a release the user names is missing from `dblaunch versions <keyword>`.
 
 ## MCP
 

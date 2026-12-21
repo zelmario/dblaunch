@@ -228,7 +228,7 @@ func releaseFinding(ctx context.Context) Finding {
 	}
 	if newerVersion(tag, Version) {
 		return Finding{Check: "Release", Status: "warn", Detail: fmt.Sprintf("dblaunch %s is available, this is %s", strings.TrimPrefix(tag, "v"), strings.TrimPrefix(Version, "v")),
-			Fix: "curl -fsSL " + InstallScriptURL + " | sh  (" + url + ")"}
+			Fix: "dblaunch update  (" + url + ")"}
 	}
 	return Finding{Check: "Release", Status: "ok", Detail: "dblaunch " + strings.TrimPrefix(Version, "v") + " is the latest release"}
 }

@@ -61,54 +61,110 @@ func loadCatalog() (*catalog.Catalog, error) {
 }
 
 func updateCmd(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var catalogOnly bool
+	c := &cobra.Command{
 		Use:   "update",
-		Short: "Download the newest version catalogue",
+		Short: "Update the version catalogue and the dblaunch binary",
 		Long: `Download the newest version catalogue, so deploys can use releases
-published after this dblaunch build. Without it, dblaunch uses the
-catalogue built into the binary.`,
+published after this dblaunch build, then replace the dblaunch binary with
+the newest release when there is one. The archive is checked against the
+release's checksums.txt and the new binary must run before it replaces
+this one. --catalog-only leaves the binary alone.`,
 		Args: cobra.MaximumNArgs(1), // anydbver accepted a program name here
 		RunE: func(cmd *cobra.Command, args []string) error {
-			src := os.Getenv("DBLAUNCH_CATALOG_URL")
-			if src == "" {
-				src = DefaultCatalogURL
-			}
-			current, _ := loadCatalog()
-			cat, err := fetchCatalog(cmd.Context(), src)
-			if err != nil {
-				msg := fmt.Sprintf("Error: could not download the version catalogue: %v", err)
-				if current != nil {
-					msg += fmt.Sprintf("\n  Deploys keep using the catalogue generated %s.", current.Generated.Format("2006-01-02"))
-				}
-				return exitf(plan.CodeError, "%s", msg)
-			}
-			n := 0
-			for _, p := range cat.Products {
-				n += len(p.Releases)
-			}
-			if current != nil && !cat.Generated.After(current.Generated) {
-				if g.json {
-					return g.printJSON(map[string]any{"updated": false, "generated": current.Generated})
-				}
-				fmt.Fprintf(g.stdout, "The version catalogue is up to date (generated %s).\n", current.Generated.Format("2006-01-02 15:04 MST"))
-				noteNewRelease(cmd.Context(), g)
-				return nil
-			}
-			if err := os.MkdirAll(dataDir(), 0o755); err != nil {
+			ctx := cmd.Context()
+			res := map[string]any{}
+			if err := updateCatalog(ctx, g, res); err != nil {
 				return err
 			}
-			if err := cat.Save(catalogPath()); err != nil {
-				return err
+			if !catalogOnly {
+				updateBinary(ctx, g, res)
 			}
 			if g.json {
-				return g.printJSON(map[string]any{"updated": true, "generated": cat.Generated,
-					"products": len(cat.Products), "releases": n})
+				return g.printJSON(res)
 			}
-			fmt.Fprintf(g.stdout, "Version catalogue updated: %d products, %d releases, generated %s.\n",
-				len(cat.Products), n, cat.Generated.Format("2006-01-02 15:04 MST"))
-			noteNewRelease(cmd.Context(), g)
 			return nil
 		},
+	}
+	c.Flags().BoolVar(&catalogOnly, "catalog-only", false, "update the version catalogue, not the binary")
+	return c
+}
+
+func updateCatalog(ctx context.Context, g *globals, res map[string]any) error {
+	src := os.Getenv("DBLAUNCH_CATALOG_URL")
+	if src == "" {
+		src = DefaultCatalogURL
+	}
+	current, _ := loadCatalog()
+	cat, err := fetchCatalog(ctx, src)
+	if err != nil {
+		msg := fmt.Sprintf("Error: could not download the version catalogue: %v", err)
+		if current != nil {
+			msg += fmt.Sprintf("\n  Deploys keep using the catalogue generated %s.", current.Generated.Format("2006-01-02"))
+		}
+		return exitf(plan.CodeError, "%s", msg)
+	}
+	n := 0
+	for _, p := range cat.Products {
+		n += len(p.Releases)
+	}
+	if current != nil && !cat.Generated.After(current.Generated) {
+		res["updated"], res["generated"] = false, current.Generated
+		if !g.json {
+			fmt.Fprintf(g.stdout, "The version catalogue is up to date (generated %s).\n", current.Generated.Format("2006-01-02 15:04 MST"))
+		}
+		return nil
+	}
+	if err := os.MkdirAll(dataDir(), 0o755); err != nil {
+		return err
+	}
+	if err := cat.Save(catalogPath()); err != nil {
+		return err
+	}
+	res["updated"], res["generated"], res["products"], res["releases"] = true, cat.Generated, len(cat.Products), n
+	if !g.json {
+		fmt.Fprintf(g.stdout, "Version catalogue updated: %d products, %d releases, generated %s.\n",
+			len(cat.Products), n, cat.Generated.Format("2006-01-02 15:04 MST"))
+	}
+	return nil
+}
+
+// updateBinary replaces this binary with the newest release. A failure is
+// reported, not fatal: the catalogue is already updated.
+func updateBinary(ctx context.Context, g *globals, res map[string]any) {
+	cur := strings.TrimPrefix(Version, "v")
+	if Version == "dev" || os.Getenv("DBLAUNCH_NO_RELEASE_CHECK") != "" {
+		return // a development build, or tests: keep the binary
+	}
+	tag, _, err := latestRelease(ctx)
+	if err != nil {
+		res["binary_error"] = err.Error()
+		if !g.json {
+			fmt.Fprintf(g.stderr, "Warning: could not check for a new dblaunch release: %v\n", err)
+		}
+		return
+	}
+	if !newerVersion(tag, Version) {
+		res["binary"] = cur
+		if !g.json {
+			fmt.Fprintf(g.stdout, "dblaunch %s is the newest release.\n", cur)
+		}
+		return
+	}
+	if !g.json {
+		fmt.Fprintf(g.stdout, "Updating dblaunch %s to %s...\n", cur, strings.TrimPrefix(tag, "v"))
+	}
+	got, err := selfUpdate(ctx, tag)
+	if err != nil {
+		res["binary_error"] = err.Error()
+		if !g.json {
+			fmt.Fprintf(g.stderr, "Warning: could not replace the binary: %v\n  Install %s with:\n  curl -fsSL %s | sh\n", err, tag, InstallScriptURL)
+		}
+		return
+	}
+	res["binary"], res["binary_updated_from"] = strings.TrimPrefix(tag, "v"), cur
+	if !g.json {
+		fmt.Fprintf(g.stdout, "Installed %s.\n", got)
 	}
 }
 
@@ -343,21 +399,6 @@ const InstallScriptURL = "https://raw.githubusercontent.com/zelmario/dblaunch/ma
 
 // LatestReleaseURL answers with the newest dblaunch release.
 const LatestReleaseURL = "https://api.github.com/repos/zelmario/dblaunch/releases/latest"
-
-// noteNewRelease tells the user when a newer dblaunch build exists. The
-// catalogue brings new database versions; new keywords, options and fixes
-// need a new binary. Any failure is silent: update already did its job.
-func noteNewRelease(ctx context.Context, g *globals) {
-	if Version == "dev" || os.Getenv("DBLAUNCH_NO_RELEASE_CHECK") != "" {
-		return
-	}
-	tag, url, err := latestRelease(ctx)
-	if err != nil || !newerVersion(tag, Version) {
-		return
-	}
-	fmt.Fprintf(g.stderr, "dblaunch %s is available (this is %s): %s\nUpdate dblaunch itself with:\n  curl -fsSL %s | sh\n",
-		strings.TrimPrefix(tag, "v"), strings.TrimPrefix(Version, "v"), url, InstallScriptURL)
-}
 
 // latestRelease returns the tag and page of the newest dblaunch release.
 func latestRelease(ctx context.Context) (tag, url string, err error) {
