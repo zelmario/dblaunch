@@ -243,15 +243,22 @@ catch (e) { if (e.code !== 51003 && !/already exists|requires authentication|not
 }
 
 // mongoAddScript runs on the primary and adds a member, retrying while
-// another reconfiguration is in progress.
+// another reconfiguration is in progress. Members join in parallel, and
+// two rs.add calls can read the same configuration: on PSMDB 4.4 the
+// second one then replaced the first, and that member was never added.
+// The member must stay in the configuration for 5 s in a row, and is
+// added again when it disappears.
 func mongoAddScript(member, user, pass string) string {
 	return mongosh(mongoURI(user, pass), fmt.Sprintf(`const host = %q;
-let last = "";
-for (let i = 0; i < 300; i++) {
-  if (rs.conf().members.some(m => m.host === host)) { last = ""; break; }
-  try { rs.add({host: host}); last = ""; break; } catch (e) { last = e.message; sleep(200); }
+let last = "", seen = 0;
+for (let i = 0; i < 600 && seen < 25; i++) {
+  let present = false;
+  try { present = rs.conf().members.some(m => m.host === host); } catch (e) { last = e.message; }
+  if (present) { seen++; last = ""; sleep(200); continue; }
+  seen = 0;
+  try { rs.add({host: host}); last = ""; } catch (e) { last = e.message; sleep(200 + Math.floor(Math.random() * 300)); }
 }
-if (last) throw new Error("rs.add " + host + ": " + last);`, member+":27017"))
+if (seen < 25) throw new Error("rs.add " + host + ": " + (last || "the member does not stay in the configuration"));`, member+":27017"))
 }
 
 // mongoWaitSecondaryScript runs on a new member. It logs in as dba, which
