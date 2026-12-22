@@ -135,10 +135,8 @@ func xtrabackupImage(n *plan.Node, c *plan.Component, o images.OS) (images.Insta
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
 	if srv := componentOf(n, isMySQLServer); srv != nil && srv.Release != nil && (c.Spec == "" || c.Spec == "latest") {
-		if isPXC(srv.Keyword) {
-			// The PXC packages already pull the matching XtraBackup for SST.
-			return images.Install{}, nil
-		}
+		// PXC 8.0+ keeps its SST copy of XtraBackup in /usr/bin/pxc_extra,
+		// off the PATH, so pxb installs the series package as with PS.
 		if repoName, pkg := xtrabackupPackage(srv.Release.Series); pkg != "" && majorMinor(r.Series) != majorMinor(srv.Release.Series) {
 			repos := perconaDeps(r.Repo, repoName)
 			if len(repos) < 2 {
