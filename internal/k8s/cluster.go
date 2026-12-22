@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -174,11 +175,49 @@ func WriteKubeconfig(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	if from, to := reachableServer(out); to != "" {
+		out = strings.ReplaceAll(out, from, to)
+		// k3d merged the same address into the default kubeconfig.
+		_, _ = run(ctx, nil, "kubectl", "config", "set-cluster", "k3d-"+name, "--server="+to)
+	}
 	p := KubeconfigPath(name)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(p, []byte(out), 0o600)
+}
+
+// reachableServer checks the API address k3d wrote. With Docker Desktop
+// k3d writes host.docker.internal, which on a laptop on a VPN resolved to
+// an address that did not answer, while the published port answered on
+// 127.0.0.1 (the API certificate covers it). It returns the old and new
+// server URLs when the address must change, and "" otherwise.
+func reachableServer(kubeconfig string) (from, to string) {
+	for _, line := range strings.Split(kubeconfig, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "server: https://") {
+			continue
+		}
+		from = strings.TrimPrefix(line, "server: ")
+		host, port, err := net.SplitHostPort(strings.TrimPrefix(from, "https://"))
+		if err != nil || host == "127.0.0.1" || host == "localhost" {
+			return "", ""
+		}
+		if dialOK(net.JoinHostPort(host, port)) || !dialOK(net.JoinHostPort("127.0.0.1", port)) {
+			return "", ""
+		}
+		return from, "https://" + net.JoinHostPort("127.0.0.1", port)
+	}
+	return "", ""
+}
+
+func dialOK(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 // DeleteClusters removes every k3d cluster of a namespace, with its
