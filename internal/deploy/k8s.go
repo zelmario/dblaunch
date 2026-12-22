@@ -257,7 +257,7 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 					where = t.Endpoint() + "/" + t.Bucket
 				}
 				out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("a backup of %s in %s reaches %s", name, ns, where),
-					func(ctx context.Context) error { return k8s.BackupCheck(ctx, kc, c, t) }, 10 * time.Minute})
+					func(ctx context.Context) error { return k8s.BackupCheck(ctx, kc, c, t) }, 30 * time.Minute})
 			}
 		}
 	}

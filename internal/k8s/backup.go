@@ -321,7 +321,9 @@ func BackupCheck(ctx context.Context, kc string, c *plan.Component, t *S3Target)
 	if _, err := KubectlIn(ctx, kc, string(b), "apply", "-n", ns, "-f", "-"); err != nil {
 		return err
 	}
-	if err := waitUntil(ctx, 10*time.Minute, 3*time.Second, func(ctx context.Context) (bool, string, error) {
+	// The first backup pulls the backup image: 5m53s for
+	// percona-xtrabackup on a loaded laptop, and the backup ended at 599 s.
+	if err := waitUntil(ctx, 25*time.Minute, 3*time.Second, func(ctx context.Context) (bool, string, error) {
 		out, err := Kubectl(ctx, kc, "-n", ns, "get", resource, bname, "-o", "jsonpath={.status.state}")
 		if err != nil {
 			return false, "", err
