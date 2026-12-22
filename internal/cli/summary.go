@@ -39,9 +39,10 @@ type Summary struct {
 
 // ReplicaSetSummary is one MongoDB replica set of a Summary.
 type ReplicaSetSummary struct {
-	Name  string   `json:"name"`
-	Nodes []string `json:"nodes"`
-	URI   string   `json:"uri"`
+	Name   string   `json:"name"`
+	Nodes  []string `json:"nodes"`
+	URI    string   `json:"uri"`
+	Client string   `json:"client"` // mongosh, or mongo before 6.0
 }
 
 // NodeSummary is one node of a Summary.
@@ -138,7 +139,7 @@ func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Sum
 			if rs := c.Get("replica-set"); rs != "" {
 				for _, e := range cs.Endpoints {
 					if e.Name == "MongoDB" && node.IP != "" {
-						members[rs] = append(members[rs], rsMember{n.Name, net.JoinHostPort(node.IP, strconv.Itoa(e.Port)), e.User, e.Password})
+						members[rs] = append(members[rs], rsMember{n.Name, net.JoinHostPort(node.IP, strconv.Itoa(e.Port)), e.User, e.Password, e.Client})
 					}
 				}
 			}
@@ -152,7 +153,7 @@ func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Sum
 	sort.Strings(names)
 	for _, rs := range names {
 		m := members[rs]
-		r := ReplicaSetSummary{Name: rs}
+		r := ReplicaSetSummary{Name: rs, Client: m[0].client}
 		var hosts []string
 		for _, x := range m {
 			r.Nodes = append(r.Nodes, x.node)
@@ -169,7 +170,7 @@ func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Sum
 	return sum
 }
 
-type rsMember struct{ node, addr, user, pass string }
+type rsMember struct{ node, addr, user, pass, client string }
 
 func address(e recipes.Endpoint, host string, port int) string {
 	hp := net.JoinHostPort(host, strconv.Itoa(port))
@@ -312,7 +313,7 @@ func printSummary(w io.Writer, sum *Summary) {
 	}
 	for _, r := range sum.ReplicaSets {
 		rows = append(rows, [2]string{"Replica set " + r.Name + " (" + strings.Join(r.Nodes, ", ") + ")"})
-		row("To connect to the replica set", "dblaunch exec "+r.Nodes[0]+" -- mongosh "+shellQuote(r.URI))
+		row("To connect to the replica set", "dblaunch exec "+r.Nodes[0]+" -- "+r.Client+" "+shellQuote(r.URI))
 	}
 	w0 := 0
 	for _, r := range rows {
