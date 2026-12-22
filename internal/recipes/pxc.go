@@ -32,6 +32,11 @@ func pxcImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, err
 	if c.Get("mysql-router") != "" {
 		pkgs = append(pkgs, r.Extras["mysql-router"]...)
 	}
+	if o.Name == "el10" {
+		// The SST script calls the openssl command, which the minimal
+		// Rocky 10 image lacks: joiners failed with "'openssl' not found".
+		pkgs = append(pkgs, "openssl")
+	}
 	// SST needs xtrabackup, which Percona publishes in the pxb and tools
 	// repositories.
 	deps := []string{"tools"}
