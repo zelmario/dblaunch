@@ -185,7 +185,7 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		},
 	})
 	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute,
+		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: 4 * time.Minute,
 		Deps: []string{replicate},
 		Run: func(ctx context.Context) error {
 			return mysqlVerifyReplication(ctx, x, src, n.Name)
@@ -379,7 +379,9 @@ func mysqlVerifyReplication(ctx context.Context, x *Ctx, src, replica string) er
 	if _, err := x.Exec(ctx, src, fmt.Sprintf("mysql -e 'CREATE DATABASE IF NOT EXISTS %s'", db)); err != nil {
 		return err
 	}
-	err := waitFor(ctx, 30*time.Second, 100*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+	// sysbench prepare on the source can put replicas a minute behind on
+	// a busy host (ps-tools on a laptop missed a 30 s limit).
+	err := waitFor(ctx, 3*time.Minute, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, replica, fmt.Sprintf("mysql -N -e \"SHOW DATABASES LIKE '%s'\"", db))
 		if err != nil {
 			return false, "", err

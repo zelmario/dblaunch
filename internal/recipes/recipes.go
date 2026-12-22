@@ -128,6 +128,11 @@ func waitFor(ctx context.Context, timeout, interval time.Duration, check func(co
 	for {
 		ok, detail, err := check(ctx)
 		if err != nil {
+			if ctx.Err() != nil && last != "" {
+				// The deadline killed a check in flight: report the wait,
+				// not "signal: killed".
+				return fmt.Errorf("not ready after %v: %s", timeout, last)
+			}
 			return err
 		}
 		if ok {
