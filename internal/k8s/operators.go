@@ -189,8 +189,13 @@ func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Tar
 		return err
 	}
 	// kubectl turns the vendor's YAML into JSON, which is edited here. It
-	// needs the new CRDs in its discovery, which takes a moment.
-	if _, err := Kubectl(ctx, kc, "wait", "--for=condition=Established", "crd", "--all", "--timeout=120s"); err != nil {
+	// needs the new CRDs in its discovery, which takes a moment. kubectl
+	// wait fails at once on a CRD the API server has not given conditions
+	// yet ("<nil> is of the type <nil>"), so the wait is retried.
+	if err := waitUntil(ctx, 3*time.Minute, 2*time.Second, func(ctx context.Context) (bool, string, error) {
+		_, err := Kubectl(ctx, kc, "wait", "--for=condition=Established", "crd", "--all", "--timeout=30s")
+		return err == nil, "", err
+	}); err != nil {
 		return err
 	}
 	var js string
