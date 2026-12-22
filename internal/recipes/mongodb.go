@@ -250,13 +250,23 @@ catch (e) { if (e.code !== 51003 && !/already exists|requires authentication|not
 // added again when it disappears.
 func mongoAddScript(member, user, pass string) string {
 	return mongosh(mongoURI(user, pass), fmt.Sprintf(`const host = %q;
+// The legacy shell's rs.add picked an _id another member had just taken
+// (PSMDB 5.0), and failed on every retry, even with an explicit _id: the
+// script runs the reconfiguration itself.
 let last = "", seen = 0;
-for (let i = 0; i < 600 && seen < 25; i++) {
-  let present = false;
-  try { present = rs.conf().members.some(m => m.host === host); } catch (e) { last = e.message; }
-  if (present) { seen++; last = ""; sleep(200); continue; }
+const end = Date.now() + 150000;
+while (Date.now() < end && seen < 25) {
+  let conf = null;
+  try { conf = rs.conf(); } catch (e) { last = e.message; sleep(200); continue; }
+  if (conf.members.some(m => m.host === host)) { seen++; last = ""; sleep(200); continue; }
   seen = 0;
-  try { rs.add({host: host}); last = ""; } catch (e) { last = e.message; sleep(200 + Math.floor(Math.random() * 300)); }
+  const id = Math.max(...conf.members.map(m => m._id)) + 1;
+  conf.version++;
+  conf.members.push({_id: id, host: host});
+  // mongosh throws when a command fails; the legacy shell returns ok: 0.
+  let r;
+  try { r = db.getSiblingDB("admin").runCommand({replSetReconfig: conf}); } catch (e) { r = {ok: 0, errmsg: e.message}; }
+  if (r.ok) { last = ""; } else { last = r.errmsg; sleep(200 + Math.floor(Math.random() * 300)); }
 }
 if (seen < 25) throw new Error("rs.add " + host + ": " + (last || "the member does not stay in the configuration"));`, member+":27017"))
 }
