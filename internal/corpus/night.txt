@@ -1,0 +1,60 @@
+# Wide combinations for long test runs: every OS with each technology,
+# old versions, PMM 2 and 3, backups and HA on each OS.
+#   CORPUS=internal/corpus/night.txt tools/corpus/run.sh -b dblaunch -n night
+# Format: <name> | <deploy arguments>
+
+# focal
+focal-ps80-async      | os:focal ps:8.0 node1 os:focal ps:8.0,master=node0
+focal-pg16-stream     | os:focal pg:16 node1 os:focal pg:16,master=node0
+focal-psmdb60-rs      | os:focal psmdb:6.0,replica-set=rs0 node1 os:focal psmdb:6.0,replica-set=rs0,master=node0 node2 os:focal psmdb:6.0,replica-set=rs0,master=node0
+focal-pxc80           | os:focal pxc:8.0 node1 os:focal pxc:8.0,master=node0,galera node2 os:focal pxc:8.0,master=node0,galera
+focal-mariadb-galera  | os:focal mariadb:10.11,galera node1 os:focal mariadb:10.11,master=node0,galera node2 os:focal mariadb:10.11,master=node0,galera
+
+# el7
+el7-ps57-async        | os:el7 ps:5.7 node1 os:el7 ps:5.7,master=node0 node2 os:el7 ps:5.7,master=node0
+el7-pg12-stream       | os:el7 pg:12 node1 os:el7 pg:12,master=node0
+el7-psmdb44-rs        | os:el7 psmdb:4.4,replica-set=rs0 node1 os:el7 psmdb:4.4,replica-set=rs0,master=node0 node2 os:el7 psmdb:4.4,replica-set=rs0,master=node0
+el7-ps57-pxb          | os:el7 ps:5.7 pxb node1 os:el7 ps:5.7,master=node0 pxb
+
+# el8 and el9: old versions, backup, monitoring
+el8-psmdb50-rs        | os:el8 psmdb:5.0,replica-set=rs0 node1 os:el8 psmdb:5.0,replica-set=rs0,master=node0 node2 os:el8 psmdb:5.0,replica-set=rs0,master=node0
+el8-pg13-repmgr       | os:el8 pg:13 repmgr node1 os:el8 pg:13,master=node0 repmgr
+el8-pg14-patroni      | os:el8 ppg:14 patroni node1 os:el8 ppg:14,master=node0 patroni:master=node0 node2 os:el8 ppg:14,master=node0 patroni:master=node0
+el9-pxc80-proxysql    | os:el9 pxc:8.0 node1 os:el9 pxc:8.0,master=node0,galera node2 os:el9 pxc:8.0,master=node0,galera node3 os:el9 percona-proxysql:master=node0
+el9-psmdb-pbm-minio   | minio:docker-image node1 os:el9 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+el9-pg-pgbackrest-minio | minio:docker-image node1 os:el9 pg:17 pgbackrest:s3=node0 node2 os:el9 pg:17,master=node1 pgbackrest:s3=node0
+el9-mysql84-gr        | os:el9 mysql:8.4,group-replication node1 os:el9 mysql:8.4,group-replication,master=node0 node2 os:el9 mysql:8.4,group-replication,master=node0
+el9-pmm-all           | pmm:3.7.0,docker-image,port=12443 node1 os:el9 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el9 pg:17 pmm-client:3.7.0-7,server=node0:8443 node3 os:el9 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443
+
+# el10
+el10-pxc84            | os:el10 pxc:8.4 node1 os:el10 pxc:8.4,master=node0,galera node2 os:el10 pxc:8.4,master=node0,galera
+el10-patroni          | os:el10 ppg:17 patroni node1 os:el10 ppg:17,master=node0 patroni:master=node0 node2 os:el10 ppg:17,master=node0 patroni:master=node0
+el10-pmm              | pmm:3.7.0,docker-image,port=12443 node1 os:el10 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el10 psmdb:8.0 pmm-client:3.7.0-7,server=node0:8443
+
+# Debian family: backup and monitoring
+noble-psmdb-pbm-minio | minio:docker-image node1 os:noble psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 os:noble psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+noble-pg-pgbackrest   | minio:docker-image node1 os:noble pg:17 pgbackrest:s3=node0 node2 os:noble pg:17,master=node1 pgbackrest:s3=node0
+jammy-pmm-all         | pmm,docker-image,port=12443 node1 os:jammy ps:8.4 pmm-client,server=node0:8443 node2 os:jammy pg:17 pmm-client,server=node0:8443 node3 os:jammy psmdb:8.0,replica-set=rs0 pmm-client,server=node0:8443
+bookworm-patroni      | os:bookworm ppg:17 patroni node1 os:bookworm ppg:17,master=node0 patroni:master=node0 node2 os:bookworm ppg:17,master=node0 patroni:master=node0
+bookworm-mysql84-gr   | os:bookworm mysql:8.4,group-replication node1 os:bookworm mysql:8.4,group-replication,master=node0 node2 os:bookworm mysql:8.4,group-replication,master=node0
+bookworm-pmm          | pmm,docker-image,port=12443 node1 os:bookworm ps:8.4 pmm-client,server=node0:8443 node2 os:bookworm psmdb:8.0 pmm-client,server=node0:8443
+
+# PMM 2
+pmm2-ps-psmdb         | pmm:2,docker-image,port=12443 node1 ps:8.0 pmm-client:2,server=node0:443 node2 psmdb:6.0,replica-set=rs0 pmm-client:2,server=node0:443
+pmm2-pg               | pmm:2,docker-image,port=12443 node1 pg:16 pmm-client:2,server=node0:443
+
+# PMM 3 latest, without a pinned version
+pmm-latest-mixed      | pmm,docker-image node1 ps pmm-client:server=node0 node2 pg pmm-client:server=node0 node3 psmdb,replica-set=rs0 pmm-client:server=node0 node4 psmdb,replica-set=rs0,master=node3 pmm-client:server=node0
+
+# Big topologies
+psmdb-sharded-pbm-pmm | minio:docker-image node1 pmm:3.7.0,docker-image,port=12443 node2 psmdb:8.0,replica-set=rs0,role=shard pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node3 psmdb:8.0,replica-set=rs0,role=shard,master=node2 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node4 psmdb:8.0,replica-set=cfg0,role=cfg pbm:latest,s3=node0/backup node5 psmdb:8.0 mongos-cfg:cfg0/node4 mongos-shard:rs0/node2,node3
+pxc-full-stack        | pmm:3.7.0,docker-image,port=12443 node1 pxc:8.0,clustercheck pxb pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node3 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node4 percona-proxysql:master=node1 node5 haproxy-galera:node1,node2,node3
+pg-full-stack         | minio:docker-image node1 pmm:3.7.0,docker-image,port=12443 node2 ppg:17 patroni pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node3 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node4 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node5 haproxy-patroni:node2,node3,node4 node6 pgbouncer:node5
+
+# Other technologies on more OSes
+el9-valkey-sentinel   | valkey:latest,docker-image node1 valkey:latest,docker-image,master=node0 node2 valkey:latest,docker-image,master=node0,sentinel node3 valkey:latest,docker-image,master=node0,sentinel
+jammy-clickhouse      | os:jammy clickhouse node1 os:jammy clickhouse,master=node0
+el9-kerberos-ps       | kerberos node1 os:el9 ps:8.4,kerberos-server=node0
+jammy-ldap-psmdb-rs   | ldap node1 os:jammy ldap-master:default psmdb:8.0,replica-set=rs0 node2 os:jammy psmdb:8.0,replica-set=rs0,master=node1
+el9-coroot-pg         | node0 coroot node1 os:el9 pg:17 coroot-client:server=node0 node2 os:el9 pg:17,master=node1 coroot-client:server=node0
+el9-orchestrator      | os:el9 ps:8.0 node1 os:el9 ps:8.0,master=node0 node2 os:el9 ps:8.0,master=node0 node3 os:el9 percona-orchestrator:master=node0

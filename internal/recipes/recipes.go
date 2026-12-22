@@ -92,6 +92,8 @@ type Recipe struct {
 type Check struct {
 	Name string
 	Run  func(ctx context.Context) error
+	// Timeout replaces verify's 2 minute limit when set.
+	Timeout time.Duration
 }
 
 var registry = map[string]Recipe{}

@@ -111,9 +111,9 @@ done
 
 func pmmServerChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	inner := pmmServerPort(c)
-	return []Check{{Name: "admin logs in to PMM Server", Run: func(ctx context.Context) error {
-		// A busy host can make PMM answer slowly: retry for 100 s.
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 100))
+	return []Check{{Name: "admin logs in to PMM Server", Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
+		// A busy host can make PMM answer slowly: retry for 280 s.
+		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 280))
 while [ $SECONDS -lt $end ]; do
   curl -skf -m 20 -o /dev/null -u admin:%s https://127.0.0.1:%s/graph/api/user && exit 0
   sleep 2
@@ -233,7 +233,7 @@ func pmmClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		}}}
 	}
 	srvNode, hostport, pass, err := pmmTarget(x, c.Get("server"))
-	return []Check{{Name: "PMM Server on " + srvNode + " lists " + n.Name + "'s services", Run: func(ctx context.Context) error {
+	return []Check{{Name: "PMM Server on " + srvNode + " lists " + n.Name + "'s services", Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
@@ -243,13 +243,15 @@ func pmmClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			want = n.Name + "-"
 		}
 		// Ask the server, not the agent: the service is registered there.
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 100))
+		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`end=$((SECONDS + 280)); last=""
 while [ $SECONDS -lt $end ]; do
   out=$(curl -skf -m 20 -u admin:%[1]s https://%[2]s/v1/inventory/services 2>/dev/null || curl -skf -m 20 -u admin:%[1]s -X POST https://%[2]s/v1/inventory/Services/List 2>/dev/null) || true
   echo "$out" | grep -q %[3]s && exit 0
+  [ -n "$out" ] && last=$out
   sleep 2
 done
-echo "the server does not list %[4]s"; exit 1
+names=$(echo "$last" | grep -o '"service_name": *"[^"]*"' | cut -d'"' -f4 | tr '\n' ' ' || true)
+echo "the server does not list %[4]s; it lists: ${names:-nothing, or the inventory API did not answer}"; exit 1
 `, shellQuote(pass), hostport, shellQuote(want), n.Name))
 		return err
 	}}}

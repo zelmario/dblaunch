@@ -90,7 +90,7 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 					checks = r.Checks(x, n, c)
 				}
 				for _, ch := range checks {
-					run(n.Name, c.Keyword, ch.Name, ch.Run)
+					run(n.Name, c.Keyword, ch.Name, ch.Run, ch.Timeout)
 				}
 			}
 		}()

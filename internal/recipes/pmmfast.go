@@ -235,11 +235,11 @@ func pmmFastChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		}
 	}
 	ctr := pmmFastContainer(x, n, c)
-	return []Check{{Name: "PMM Server on " + srv + " lists " + strings.TrimSuffix(want, "-"), Run: func(ctx context.Context) error {
+	return []Check{{Name: "PMM Server on " + srv + " lists " + strings.TrimSuffix(want, "-"), Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err := node.Exec(ctx, ctr, fmt.Sprintf(`end=$((SECONDS + 100))
+		_, err := node.Exec(ctx, ctr, fmt.Sprintf(`end=$((SECONDS + 280))
 while [ $SECONDS -lt $end ]; do
   out=$(curl -m 20 -skf -u admin:%[1]s https://%[2]s/v1/inventory/%[5]s 2>/dev/null || curl -m 20 -skf -u admin:%[1]s -X POST https://%[2]s/v1/inventory/%[6]s/List 2>/dev/null) || true
   echo "$out" | grep -Eq %[3]s && exit 0
