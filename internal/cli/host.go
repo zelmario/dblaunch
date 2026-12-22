@@ -79,6 +79,9 @@ func destroyCmd(g *globals) *cobra.Command {
 			if len(args) == 1 {
 				s = docker.NewScope(g.user(), args[0])
 			}
+			start := time.Now()
+			// Listed first, to say what was removed.
+			before, _ := docker.List(context.Background(), s.User, s.Namespace)
 			// Paused nodes are unpaused and chaos helpers removed first.
 			_ = chaos.Release(context.Background(), s, dataDir())
 			if err := k8s.DeleteClusters(context.Background(), s); err != nil {
@@ -88,6 +91,9 @@ func destroyCmd(g *globals) *cobra.Command {
 				return err
 			}
 			_ = state.Remove(dataDir(), s)
+			if err := printDestroyed(g, s, before, time.Since(start)); err != nil {
+				return err
+			}
 			if removeCache {
 				return removeCaches(g, dryRun, cachePrefix)
 			}
@@ -99,6 +105,44 @@ func destroyCmd(g *globals) *cobra.Command {
 	c.Flags().StringVar(&cachePrefix, "cache-prefix", "dblaunch/", "image repositories --remove-cache removes")
 	_ = c.Flags().MarkHidden("cache-prefix")
 	return c
+}
+
+// printDestroyed says what destroy removed: the nodes, the k3d clusters
+// and how many containers in all, or that the namespace was empty.
+func printDestroyed(g *globals, s docker.Scope, before []docker.Container, took time.Duration) error {
+	var nodes []string
+	seen := map[string]bool{}
+	for _, c := range before {
+		if c.Node != "" && !seen[c.Node] {
+			seen[c.Node] = true
+			nodes = append(nodes, c.Node)
+		}
+	}
+	if g.json {
+		if nodes == nil {
+			nodes = []string{}
+		}
+		return g.printJSON(map[string]any{"namespace": s.Namespace, "nodes": nodes,
+			"containers": len(before), "seconds": roundSeconds(took)})
+	}
+	if len(before) == 0 {
+		fmt.Fprintf(g.stdout, "Namespace %s has no nodes: nothing to destroy.\n", s.Namespace)
+		return nil
+	}
+	what := fmt.Sprintf("%d nodes (%s)", len(nodes), strings.Join(nodes, ", "))
+	if len(nodes) == 1 {
+		what = "1 node (" + nodes[0] + ")"
+	}
+	if extra := len(before) - len(nodes); extra > 0 {
+		what += fmt.Sprintf(" and %d more containers (k3d, helpers)", extra)
+	}
+	fmt.Fprintf(g.stdout, "Destroyed namespace %s: %s, network %s. Took %.1f s.\n",
+		s.Namespace, what, s.Network(), took.Seconds())
+	return nil
+}
+
+func roundSeconds(d time.Duration) float64 {
+	return float64(d.Round(100*time.Millisecond)) / float64(time.Second)
 }
 
 func execCmd(g *globals) *cobra.Command {
