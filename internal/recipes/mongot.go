@@ -182,21 +182,25 @@ func mongotChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		return checks
 	}
 	// A search index answers a $search query on the first node.
-	return append(checks, Check{Name: "a $search query finds a document through mongot", Run: func(ctx context.Context) error {
+	// The new index became queryable after more than 2 minutes once on the
+	// box (3 mongot nodes): the query waits 270 s, the check 5 minutes.
+	return append(checks, Check{Name: "a $search query finds a document through mongot", Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
 		js := `const d = db.getSiblingDB("dblaunch_search");
 d.movies.drop();
 d.movies.insertMany([{title: "The quick brown fox"}, {title: "A lazy dog sleeps"}, {title: "Foxes in the snow"}]);
 d.movies.createSearchIndex("default", {mappings: {dynamic: true}});
-let n = 0;
-for (let i = 0; i < 600; i++) {
+let n = 0, state = "not listed";
+const end = Date.now() + 270000;
+while (Date.now() < end) {
   const idx = d.movies.getSearchIndexes().find(x => x.name === "default");
+  if (idx) state = idx.status + (idx.queryable ? ", queryable" : ", not queryable");
   if (idx && idx.queryable) {
     n = d.movies.aggregate([{$search: {index: "default", text: {query: "fox", path: "title"}}}]).toArray().length;
     if (n > 0) break;
   }
-  sleep(200);
+  sleep(500);
 }
-if (n === 0) { print("no $search result after 2 minutes"); quit(1); }
+if (n === 0) { print("no $search result after 270 s; the index is " + state); quit(1); }
 d.dropDatabase();`
 		_, err := x.Exec(ctx, n.Name, mongosh(mongoURI(m.Get("user"), m.Get("password")), js))
 		return err
