@@ -160,9 +160,12 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 		}
 		g.Add(engine.Step{ID: install, Node: n.Name, Deps: deps, Timeout: 15 * time.Minute,
 			Run: func(ctx context.Context) error { return k8s.InstallOperator(ctx, kc, c, t) }})
-		g.Add(engine.Step{ID: k8sStepID(n, c, "ready"), Node: n.Name, Deps: []string{install}, Timeout: 25 * time.Minute,
+		g.Add(engine.Step{ID: k8sStepID(n, c, "ready"), Node: n.Name, Deps: []string{install}, Timeout: 45 * time.Minute,
 			Run: func(ctx context.Context) error {
-				if err := k8s.WaitReady(ctx, kc, c, 20*time.Minute); err != nil {
+				// Three operators on a loaded 8 CPU laptop took 17 to 19
+				// minutes, with kubelet restarting the operators on failed
+				// liveness probes; 20 minutes was too tight.
+				if err := k8s.WaitReady(ctx, kc, c, 35*time.Minute); err != nil {
 					return err
 				}
 				if t != nil && !c.Has("standby") && (c.Keyword == "percona-postgresql-operator" || c.Keyword == "crunchy-postgres-operator") {
