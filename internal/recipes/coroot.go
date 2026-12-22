@@ -209,13 +209,26 @@ func corootTargetOf(n *plan.Node, client *plan.Component) (*corootTarget, error)
 // corootApp waits until Coroot lists the node's container as an
 // application; $A is its id afterwards.
 func corootApp(container string) string {
+	// A new Coroot fills its cache with the last hour first and lists no
+	// application until then: on a busy laptop the "cache lag" went from
+	// 56 to 18 minutes in two minutes and took longer than 4 in all. The
+	// wait goes on while Coroot says it is synchronizing, up to 14 minutes.
 	return corootLogin + fmt.Sprintf(`A="$P:_:Unknown:%[1]s"
-ok=0
-for i in $(seq 1 240); do
-  curl -m 15 -sf -b $J "$C/api/project/$P/overview/applications?from=now-1h&to=now" | grep -q "\"id\":\"$A\"" && { ok=1; break; }
-  sleep 1
+end=$((SECONDS + 240)); cap=$((SECONDS + 840))
+while :; do
+  r=$(curl -m 15 -s -b $J "$C/api/project/$P/overview/applications?from=now-1h&to=now" || true)
+  case "$r" in *"\"id\":\"$A\""*) break ;; esac
+  case "$r" in *"cache lag"*)
+    [ $((SECONDS + 240)) -lt $end ] || end=$((SECONDS + 240))
+    [ $end -lt $cap ] || end=$cap ;;
+  esac
+  if [ $SECONDS -ge $end ]; then
+    echo "Coroot does not list %[1]s after $((SECONDS / 60)) minutes"
+    printf '%%s' "$r" | grep -o '"message":"[^"]*"' | head -3 || true
+    exit 1
+  fi
+  sleep 2
 done
-[ $ok = 1 ] || { echo "Coroot does not list %[1]s after 4 minutes"; exit 1; }
 `, container)
 }
 
@@ -239,7 +252,7 @@ func corootClientSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
 	}
 	pgss := isPostgres(t.Comp.Keyword) && n.Provider == plan.ProviderOS && t.Comp.Get("master") == "" && !hasKeyword(n, "patroni")
 	g.Add(engine.Step{
-		ID: configure, Node: n.Name, Deps: deps, Timeout: 8 * time.Minute,
+		ID: configure, Node: n.Name, Deps: deps, Timeout: 18 * time.Minute,
 		Run: func(ctx context.Context) error {
 			if pgss {
 				// Coroot reads query statistics from pg_stat_statements.
@@ -272,7 +285,7 @@ var corootUpMetric = map[string]string{"mysql": "mysql_up", "postgres": "pg_up",
 func corootClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	srv := c.Get("server")
 	t, err := corootTargetOf(n, c)
-	return []Check{{Name: "Coroot lists " + n.Name + " and collects its database metrics", Run: func(ctx context.Context) error {
+	return []Check{{Name: "Coroot lists " + n.Name + " and collects its database metrics", Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
