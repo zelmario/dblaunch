@@ -74,15 +74,22 @@ func pmmServerSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		// times first. Every request has its own timeout, and the waits
 		// are deadlines in seconds, so a slow start fails with a reason
 		// instead of being killed.
-		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 25 * time.Minute,
+		ID: StepID(n.Name, c.Keyword, "configure"), Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 35 * time.Minute,
 		Run: func(ctx context.Context) error {
 			script := fmt.Sprintf(`# c prints the HTTP status, 000 when there is no answer; it never fails,
 # since the script runs under bash -e.
 c() { curl -sk --connect-timeout 5 -m 20 -o /dev/null -w '%%{http_code}' "$@" 2>/dev/null || true; }
 diag() { supervisorctl status 2>/dev/null | grep -v RUNNING || true; tail -n 5 /srv/logs/grafana.log 2>/dev/null || true; }
-end=$((SECONDS + 720))
+# pmm-init (the first-start setup) took 11 minutes on a laptop with a load
+# of 150. While it runs, PMM Server is making progress, so the wait goes
+# on up to 22 minutes; once it has finished, PMM has 5 more minutes.
+end=$((SECONDS + 720)); cap=$((SECONDS + 1320))
 until [ "$(c https://127.0.0.1:%[1]s/v1/server/readyz)" = 200 ] || [ "$(c https://127.0.0.1:%[1]s/v1/readyz)" = 200 ]; do
-  [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after 12 minutes"; diag; exit 1; }
+  if supervisorctl status pmm-init 2>/dev/null | grep -q RUNNING; then
+    [ $((SECONDS + 300)) -lt $end ] || end=$((SECONDS + 300))
+    [ $end -lt $cap ] || end=$cap
+  fi
+  [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after $((SECONDS / 60)) minutes"; diag; exit 1; }
   sleep 1
 done
 # PMM_ADMIN_PASSWORD sets the password. change-admin-password restarts
