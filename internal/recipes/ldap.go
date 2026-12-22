@@ -247,7 +247,12 @@ ldap_filter: (uid=%%u)
 DBLAUNCH_SASL
 printf 'pwcheck_method: saslauthd\nsaslauthd_path: /var/run/saslauthd/mux\nlog_level: 5\nmech_list: plain\n' > /etc/sasl2/mongodb.conf
 [ -f /etc/sysconfig/saslauthd ] && sed -i 's/^MECH=.*/MECH=ldap/' /etc/sysconfig/saslauthd
-if [ -f /etc/default/saslauthd ]; then sed -i -e 's/^MECHANISMS=.*/MECHANISMS="ldap"/' -e 's/^START=.*/START=yes/' -e 's#^OPTIONS=.*#OPTIONS="-c -m /var/run/saslauthd"#' /etc/default/saslauthd; fi
+if [ -f /etc/default/saslauthd ]; then sed -i -e 's/^MECHANISMS=.*/MECHANISMS="ldap"/' -e 's/^START=.*/START=yes/' -e 's#^OPTIONS=.*#OPTIONS="-c -m /var/run/saslauthd"#' /etc/default/saslauthd
+  # Ubuntu 22.04 ships the file without START, and the init script then
+  # exits 0 without starting the daemon.
+  grep -q '^START=' /etc/default/saslauthd || echo START=yes >> /etc/default/saslauthd
+  grep -q '^OPTIONS=' /etc/default/saslauthd || echo 'OPTIONS="-c -m /var/run/saslauthd"' >> /etc/default/saslauthd
+fi
 systemctl enable saslauthd >/dev/null 2>&1; systemctl restart saslauthd || { journalctl -u saslauthd --no-pager | tail -10; exit 1; }
 chmod 755 /var/run/saslauthd
 grep -q 'authenticationMechanisms' /etc/mongod.conf || printf 'setParameter:\n  authenticationMechanisms: PLAIN,SCRAM-SHA-1,SCRAM-SHA-256\n' >> /etc/mongod.conf

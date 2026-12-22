@@ -54,7 +54,7 @@ pg-full-stack         | minio:docker-image node1 pmm:3.7.0,docker-image,port=124
 # Other technologies on more OSes
 el9-valkey-sentinel   | valkey:latest,docker-image node1 valkey:latest,docker-image,master=node0 node2 valkey:latest,docker-image,master=node0,sentinel node3 valkey:latest,docker-image,master=node0,sentinel
 jammy-clickhouse      | os:jammy clickhouse node1 os:jammy clickhouse,master=node0
-el9-kerberos-ps       | kerberos node1 os:el9 ps:8.4,kerberos-server=node0
+el9-kerberos-ps       | os:jammy kerberos node1 os:el9 ps:8.4,kerberos-server=node0
 jammy-ldap-psmdb-rs   | ldap node1 os:jammy ldap-master:default psmdb:8.0,replica-set=rs0 node2 os:jammy psmdb:8.0,replica-set=rs0,master=node1
 el9-coroot-pg         | node0 coroot node1 os:el9 pg:17 coroot-client:server=node0 node2 os:el9 pg:17,master=node1 coroot-client:server=node0
 el9-orchestrator      | os:el9 ps:8.0 node1 os:el9 ps:8.0,master=node0 node2 os:el9 ps:8.0,master=node0 node3 os:el9 percona-orchestrator:master=node0
