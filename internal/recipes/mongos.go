@@ -196,7 +196,7 @@ func mongosChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	user, pass := mongo.Get("user"), mongo.Get("password")
 	shards := mongosSets(componentOf(n, func(kw string) bool { return kw == "mongos-shard" }))
 	checks := []Check{{Name: "root runs mongosh on mongos as " + user + " without a password", Run: func(ctx context.Context) error {
-		out, err := x.Exec(ctx, n.Name, `echo 'print("ok:" + (db.hello().msg === "isdbgrid") + ":" + db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.length)' | mongosh --quiet`)
+		out, err := x.Exec(ctx, n.Name, `echo 'print("ok:" + (db.hello().msg === "isdbgrid") + ":" + db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.length)' | $(command -v mongosh || command -v mongo) --quiet`)
 		if err != nil {
 			return err
 		}

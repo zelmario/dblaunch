@@ -42,7 +42,11 @@ func Access(n *plan.Node, c *plan.Component) []Endpoint {
 		if isMongosNode(n) {
 			name = "mongos"
 		}
-		return []Endpoint{{Name: name, Port: 27017, User: user, Password: pass, Client: "mongosh",
+		client := "mongosh"
+		if c.Release != nil && !atLeast(c.Release.Version, "6.0") && c.Image == "" {
+			client = "mongo" // the legacy shell, which servers before 6.0 ship
+		}
+		return []Endpoint{{Name: name, Port: 27017, User: user, Password: pass, Client: client,
 			Note: "authentication database admin"}}
 	case kw == "clickhouse":
 		return []Endpoint{

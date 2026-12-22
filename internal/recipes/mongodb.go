@@ -201,6 +201,17 @@ grep -q '^processManagement:' /etc/mongod.conf || awk '/^processManagement:/{f=1
 	fmt.Fprintf(&b, "printf 'db = connect(%%s);\\n' %s | tee /root/.mongoshrc.js > /root/.mongorc.js\n",
 		shellQuote(`"`+uri+`"`))
 	if start {
+		// Older units create the pid file in a pre-start step that runs as
+		// root (PermissionsStartOnly). el7's systemd replacement runs it as
+		// the service user, and mongod then cannot write /var/run/mongod.pid.
+		b.WriteString(`pid=$(awk '$1=="pidFilePath:"{print $2}' /etc/mongod.conf)
+if [ -n "$pid" ]; then
+  u=$(id -un mongod 2>/dev/null || id -un mongodb 2>/dev/null || echo root)
+  d=$(dirname "$pid"); mkdir -p "$d"
+  case "$d" in /run|/var/run) ;; *) chown "$u": "$d" ;; esac
+  touch "$pid"; chown "$u": "$pid"
+fi
+`)
 		b.WriteString(`systemctl enable --now mongod >/dev/null 2>&1 || { systemctl status mongod --no-pager -l | tail -20; exit 1; }
 for i in $(seq 1 1200); do (exec 3<>/dev/tcp/127.0.0.1/27017) 2>/dev/null && exit 0; sleep 0.05; done
 echo "mongod is not listening on 27017"; tail -20 "$logpath"; exit 1
@@ -268,8 +279,12 @@ func mongosh(uri, js string) string {
 	if uri != "" {
 		target = shellQuote(uri)
 	}
+	// Servers older than 5.0 on el7 ship only the legacy mongo shell,
+	// which runs the same scripts but rejects directConnection.
 	return "f=$(mktemp --suffix .js)\ncat > \"$f\" <<'DBLAUNCH_JS'\n" + js + "\nDBLAUNCH_JS\n" +
-		"rc=0; mongosh --quiet --norc " + target + " \"$f\" || rc=$?\nrm -f \"$f\"\nexit $rc\n"
+		"t=" + target + "\n" +
+		"if command -v mongosh >/dev/null; then sh=mongosh; else sh=mongo; t=$(printf '%s' \"$t\" | sed -e 's/?directConnection=true$//' -e 's/[?&]directConnection=true//'); fi\n" +
+		"rc=0; $sh --quiet --norc \"$t\" \"$f\" || rc=$?\nrm -f \"$f\"\nexit $rc\n"
 }
 
 func mongoURI(user, pass string) string {
@@ -294,7 +309,7 @@ func mongoChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		Name: "root runs mongosh as " + c.Get("user") + " without a password",
 		Run: func(ctx context.Context) error {
 			// Interactive mongosh reads .mongoshrc.js, as a user's shell does.
-			out, err := x.Exec(ctx, n.Name, `echo 'print("ok:" + db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.length)' | mongosh --quiet`)
+			out, err := x.Exec(ctx, n.Name, `echo 'print("ok:" + db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers.length)' | $(command -v mongosh || command -v mongo) --quiet`)
 			if err != nil {
 				return err
 			}
