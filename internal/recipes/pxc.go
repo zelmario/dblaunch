@@ -343,7 +343,20 @@ svc=mysql; systemctl cat mysql.service >/dev/null 2>&1 || svc=mysqld
 		b.WriteString(`systemctl start mysql@bootstrap.service >/dev/null 2>&1 || { journalctl -u mysql@bootstrap --no-pager | tail -20; tail -30 /var/log/mysqld.log /var/log/mysql/error.log 2>/dev/null; exit 1; }
 `)
 	} else {
-		b.WriteString(`systemctl enable --now "$svc" >/dev/null 2>&1 || { journalctl -u "$svc" --no-pager | tail -20; tail -30 /var/log/mysqld.log /var/log/mysql/error.log 2>/dev/null; exit 1; }
+		// A joiner whose SST fails aborts ("restart required"). It happened
+		// once on a laptop building an image next to the cluster, and the
+		// next start joined: up to 3 starts, then the real error log.
+		b.WriteString(`ok=0
+for try in 1 2 3; do
+  systemctl enable --now "$svc" >/dev/null 2>&1 && { ok=1; break; }
+  sleep 5
+done
+if [ $ok = 0 ]; then
+  journalctl -u "$svc" --no-pager | tail -20
+  el=$(my_print_defaults mysqld 2>/dev/null | sed -n 's/^--log[-_]error=//p' | tail -1 || true)
+  for l in "$el" /var/log/mysqld.log /var/log/mysql/error.log; do [ -n "$l" ] && [ -f "$l" ] && { grep -E "ERROR|WSREP-SST" "$l" | tail -25; break; }; done
+  exit 1
+fi
 `)
 	}
 	b.WriteString("fi\n")
