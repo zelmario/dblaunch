@@ -71,6 +71,13 @@ func (e *Errors) ExitCode() int {
 }
 
 func (e *Errors) unknownKeyword(node string, t dsl.Token) {
+	if strings.TrimSpace(t.Raw) == "" {
+		// "\ " at the end of a line: the shell passes a lone space and
+		// runs the next line as a separate command.
+		e.add(CodeUnknownKeyword, node+": an argument made only of spaces (\""+t.Raw+"\")",
+			"Is there a space after a \\ at the end of a line? The shell then ends the command there and runs the next line on its own.")
+		return
+	}
 	hint := "Run 'dblaunch deploy help keywords' to list valid keywords."
 	if s := closest(t.Keyword, keywords.Names()); s != "" {
 		hint = "Did you mean \"" + s + "\"? " + hint

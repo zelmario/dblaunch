@@ -154,11 +154,22 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 	n := &Node{Name: dn.Name, Index: dn.Index, OS: keywords.DefaultOS, Provider: ProviderOS}
 	image, osNode, k8s := false, false, false
 	var osTyped string
+	seen := map[string]bool{}
 	for _, t := range dn.Tokens {
 		kw, ok := keywords.Lookup(t.Keyword)
 		if !ok {
 			errs.unknownKeyword(n.Name, t)
 			continue
+		}
+		// A node runs each service once; operators are the exception (two
+		// k8s-pg clusters, a primary and its standby, on one k3d).
+		if kw.Kind != keywords.K8s && kw.Kind != keywords.Meta {
+			if seen[kw.Name] {
+				errs.add(CodeError, n.Name+": "+t.Keyword+" is given twice (in \""+t.Raw+"\")",
+					"Each node takes a keyword once. Was "+n.Name+" written twice where the next node was meant?")
+				continue
+			}
+			seen[kw.Name] = true
 		}
 		switch kw.Kind {
 		case keywords.Meta:

@@ -29,6 +29,8 @@ func TestBuildExitCodes(t *testing.T) {
 		{"k3d ps", false, CodeUnknownOption, "Kubernetes keywords"},
 		{"valkey:unstable,docker-image", false, CodeOK, ""},
 		{"psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,primary=node0", false, CodeOK, ""},
+		{"pxc node1 pxc,master=node0 node1 pxc,master=node0,galera", false, CodeError, "pxc is given twice"},
+		{"k3d k8s-pg k8s-pg,standby", false, CodeOK, ""},
 	}
 	for _, c := range cases {
 		_, errs := Build(strings.Fields(c.args), Options{Fast: c.fast})
@@ -79,6 +81,17 @@ func TestBuildPlan(t *testing.T) {
 	}
 	if r := p.Nodes[4].Components[0].Refs; len(r) != 2 || r[0].Extra != "rs0" {
 		t.Errorf("mongos refs = %+v", r)
+	}
+}
+
+// A space after a trailing backslash reaches dblaunch as a lone " ".
+func TestSpaceArgument(t *testing.T) {
+	_, errs := Build([]string{"ps", " "}, Options{})
+	if got := errs.ExitCode(); got != CodeUnknownKeyword {
+		t.Fatalf("exit %d, want %d", got, CodeUnknownKeyword)
+	}
+	if !strings.Contains(errs.Error(), "space after a \\") {
+		t.Errorf("error %q does not point at the backslash", errs.Error())
 	}
 }
 
