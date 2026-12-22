@@ -312,7 +312,7 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		fmt.Fprintf(g.stdout, "Deployed namespace %s in %.1fs.\n", res.Namespace, res.Duration.Seconds())
 		if ns, lerr := state.Load(dataDir(), g.scope()); lerr == nil {
 			printSummary(g.stdout, buildSummary(context.Background(), g.scope(), ns))
-			fmt.Fprintln(g.stdout, "\nShow this again with: dblaunch info")
+			fmt.Fprintln(g.stdout, "\nShow this again with: "+dblaunchCmd(g.scope().Namespace)+" info")
 		}
 	}
 	if err != nil {

@@ -204,7 +204,7 @@ $ dblaunch deploy help percona-server
 | `nfs-server` | `nfs` | NFSv4 server exporting `/srv/nfs` |
 | `nfs-client` | | Mounts the export at `/mnt/nfs` (or `mount=`) |
 | `ldap` | | OpenLDAP server |
-| `ldap-master` | | Makes the node an LDAP client |
+| `ldap-master` | `native` | Makes the node an LDAP client; `native` uses PSMDB's own LDAP support |
 | `kerberos` | | Samba AD domain controller (Kerberos KDC) |
 
 ### Kubernetes
@@ -296,7 +296,7 @@ These are the options you will use most. `dblaunch deploy help <keyword>` lists 
 | `clustercheck` | Run clustercheck on 9200 (pxc), for HAProxy |
 | `rocksdb` | Enable MyRocks (ps) |
 | `duckdb` | Enable DuckDB tables (alisql); with `master=`, an analytical replica |
-| `user=`, `password=` | The database user (default `root` / `verysecretpassword1^`) |
+| `user=`, `password=` | The database user (default `root` / `secret`) |
 | `sql=URL` | Load a SQL file once the server answers (http, https or MinIO URL, `.gz` too) |
 | `opts-file=` | Add a configuration file |
 | `start-db=0` | Install and configure, leave the server stopped |
@@ -311,7 +311,7 @@ These are the options you will use most. `dblaunch deploy help <keyword>` lists 
 | `logical-db=db` | Logical replication of database db from `master=` |
 | `clustercheck` | Health check on 9200, for `haproxy-pg` |
 | `tde`, `tde=vault`, `tde-wal` | pg_tde with a key file or Vault, and WAL encryption (ppg 17+) |
-| `user=`, `password=` | The database user (default `postgres` / `verysecretpassword1^`) |
+| `user=`, `password=` | The database user (default `postgres` / `secret`) |
 | `sql=URL`, `start-db=0`, `kerberos-server=nodeN` | As for MySQL |
 
 ### MongoDB family (`psmdb`, `mongodb`)
@@ -525,7 +525,7 @@ PMM Server always runs from its image. `port=` publishes its web UI on this host
 dblaunch deploy pmm:3.7.0,docker-image,port=12443 node1 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0 pmm-client:3.7.0-7,server=node0:8443 node3 ppg:17 pmm-client:3.7.0-7,server=node0:8443 node4 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443 node5 mariadb:11.4 pmm-client:3.7.0-7,server=node0:8443
 ```
 
-Open `https://localhost:12443` and log in as `admin` / `verysecretpassword1^`. PMM 3 listens on 8443 inside its node, PMM 2 on 443.
+Open `https://localhost:12443` and log in as `admin` / `secret`. PMM 3 listens on 8443 inside its node, PMM 2 on 443.
 
 ### Coroot
 
@@ -541,6 +541,9 @@ The UI listens on 8080, login `admin` / `admin`.
 # PSMDB replica set with LDAP logins
 dblaunch deploy ldap node1 ldap-master:default psmdb:8.0,replica-set=rs0 node2 ldap-master:default psmdb:8.0,replica-set=rs0,master=node1
 
+# The same with PSMDB's native LDAP (security.ldap in mongod.conf, roles from LDAP groups)
+dblaunch deploy ldap node1 ldap-master:node0,native psmdb:8.0,replica-set=rs0 node2 ldap-master:node0,native psmdb:8.0,replica-set=rs0,master=node1
+
 # Percona Server and PostgreSQL as LDAP clients
 dblaunch deploy ldap node1 ldap-master:node0 ps:8.4 node2 ldap-master:node0 pg:17
 
@@ -548,7 +551,7 @@ dblaunch deploy ldap node1 ldap-master:node0 ps:8.4 node2 ldap-master:node0 pg:1
 dblaunch deploy kerberos os:jammy node1 pg:17,kerberos-server=node0 node2 pg:17,master=node1,kerberos-server=node0
 ```
 
-The LDAP directory is `dc=percona,dc=local`, with users `dba`, `perconaro` and `postgres`. The Kerberos realm is `EXAMPLE.NET`, with users `dbauser01` to `dbauser03` (passwords `DbaPassword1` to `DbaPassword3`).
+The LDAP directory is `dc=percona,dc=local`, with users `dba`, `perconaro` and `postgres`. On PSMDB, `ldap-master` logs `perconaro` in through saslauthd (PLAIN, `$external`), as anydbver does. With `ldap-master:node0,native`, mongod binds to LDAP itself and takes roles from LDAP groups: `dbas` (`dba`) is root, `developers` (`perconaro`) reads database `percona`. The Kerberos realm is `EXAMPLE.NET`, with users `dbauser01` to `dbauser03` and `devuser01` to `devuser03`, all with password `secret`.
 
 ### Kubernetes operators on k3d
 

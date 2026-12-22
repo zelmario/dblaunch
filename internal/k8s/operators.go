@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -453,6 +455,9 @@ func WaitReady(ctx context.Context, kc string, c *plan.Component, timeout time.D
 		if st == "ready" || st == "Cluster in healthy state" {
 			return true, "", nil
 		}
+		if a := Activity(ctx, kc, ns); a != "" {
+			engine.Report(ctx, a)
+		}
 		return false, fmt.Sprintf("%s/%s in %s: %q", op.Resource, name, ns, st), nil
 	})
 }
@@ -754,7 +759,7 @@ func pmmChart(ctx context.Context, pmm string) (string, error) {
 }
 
 // InstallPMM installs PMM Server with Percona's Helm chart in namespace
-// monitoring, admin password verysecretpassword1^ as in anydbver.
+// monitoring, admin password secret, the default of every database.
 func InstallPMM(ctx context.Context, kc string, c *plan.Component) error {
 	ver := version(c, DefaultPMM)
 	chart, err := pmmChart(ctx, ver)
@@ -772,7 +777,7 @@ func InstallPMM(ctx context.Context, kc string, c *plan.Component) error {
 }
 
 // PMMPassword is the admin password of PMM Server on Kubernetes.
-const PMMPassword = "verysecretpassword1^"
+const PMMPassword = keywords.DefaultPassword
 
 // PMMReady proves the admin logs in to PMM Server.
 func PMMReady(ctx context.Context, kc string) error {

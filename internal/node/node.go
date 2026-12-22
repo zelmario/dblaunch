@@ -112,6 +112,9 @@ func freeSubnet(ctx context.Context) (string, error) {
 // Create starts a node container.
 func Create(ctx context.Context, sp Spec) error {
 	name := sp.Scope.Container(sp.Name)
+	if err := docker.NameFree(ctx, name); err != nil {
+		return err
+	}
 	args := []string{"run", "-d", "--name", name, "--hostname", sp.Name,
 		"--network", sp.Scope.Network(), "--network-alias", sp.Name}
 	labels := sp.Scope.Labels(sp.Name, sp.Provider, sp.OS)

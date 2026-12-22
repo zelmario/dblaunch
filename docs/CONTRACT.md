@@ -44,7 +44,7 @@ The deploy language is the one users already type. All of these keep their meani
 5. `k3d` and any `*-operator` keyword make the node a Kubernetes node.
 6. Node-list keywords: `mongos-cfg:rs/nodes`, `mongos-shard:rs/nodes,…`, `haproxy-pg:nodes`, `haproxy-patroni:nodes`, `haproxy-galera:nodes`, `pgbouncer:nodes`.
 7. `nodeN` and `default` (as an option value) reference other nodes: `master=node0`, `s3=node0/bucket`, `server=node0:8443`, `source=node0`, `mysql=node0`, `kerberos-server=node2`, `ldap-master:node1`.
-8. Every keyword and option in `docs/PARITY_SEED.md`, with the same defaults: for example `ps` user `root` with password `verysecretpassword1^`, `psmdb` user `dba` with password `secret`, MinIO bucket `backup`, `cluster1` as the default cluster name.
+8. Every keyword and option in `docs/PARITY_SEED.md`, with the same defaults, except the password: for example `ps` user `root`, `psmdb` user `dba`, MinIO bucket `backup`, `cluster1` as the default cluster name. Every default password is `secret` (anydbver used `verysecretpassword1^` for most products, admin/admin for ProxySQL and admin for Coroot), decided by the maintainer on 2026-12-22, Kerberos users included. MinIO uses `minioadmin`/`minioadmin`, its own default, because it requires a secret key of 8 characters or more.
 9. Unpinned and `latest` versions deploy the newest LTS series, else the newest GA series, that exists for the node OS and arch. A version prefix such as `8.4` deploys the newest matching release, and `8.4.1` never matches `8.4.13`.
 10. The default OS is el8.
 

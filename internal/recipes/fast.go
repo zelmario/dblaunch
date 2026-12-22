@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/engine"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -574,7 +575,7 @@ echo "mongod is not listening on 27017"; exit 1
 				}
 				// anydbver's image mode logged in as admin with the default
 				// MySQL password; keep that login working too.
-				script := mongosh(uri, `try { db.getSiblingDB("admin").createUser({user: "admin", pwd: "verysecretpassword1^", roles: ["root"]}); }
+				script := mongosh(uri, `try { db.getSiblingDB("admin").createUser({user: "admin", pwd: "`+keywords.DefaultPassword+`", roles: ["root"]}); }
 catch (e) { if (e.code !== 51003) throw e; }`)
 				_, err := x.Exec(ctx, n.Name, script)
 				return err

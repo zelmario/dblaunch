@@ -228,7 +228,17 @@ func hostReachable(ctx context.Context) bool {
 
 // printSummary prints, per node, how to get in: the command that opens a
 // client, where the service listens with its login, and the node shell.
+// dblaunchCmd is the dblaunch command for a namespace: the commands the
+// summary prints must reach this namespace, not the default one.
+func dblaunchCmd(ns string) string {
+	if ns == "" || ns == docker.DefaultNamespace {
+		return "dblaunch"
+	}
+	return "dblaunch -n " + ns
+}
+
 func printSummary(w io.Writer, sum *Summary) {
+	dbl := dblaunchCmd(sum.Namespace)
 	fmt.Fprintf(w, "\nNamespace %s, deployed %s\n", sum.Namespace, sum.Deployed.Local().Format("2006-01-02 15:04"))
 	nodes := append([]NodeSummary(nil), sum.Nodes...)
 	sort.SliceStable(nodes, func(i, j int) bool { return nodeOrder(nodes[i].Node) < nodeOrder(nodes[j].Node) })
@@ -266,7 +276,7 @@ func printSummary(w io.Writer, sum *Summary) {
 					if e.Port == 0 || e.Scheme != "" {
 						label = strings.TrimSuffix(e.Name, " REST API") + " status"
 					}
-					row(label, "dblaunch exec "+n.Node+" -- "+e.Client)
+					row(label, dbl+" exec "+n.Node+" -- "+e.Client)
 				}
 				var info []string
 				addr := e.Address
@@ -294,9 +304,9 @@ func printSummary(w io.Writer, sum *Summary) {
 				if l.Client != "" {
 					row("To connect to "+l.Name, l.Client)
 				}
-				where := l.Namespace
+				where := "Kubernetes namespace " + l.Namespace
 				if l.Service != "" {
-					where = l.Service + " in namespace " + l.Namespace
+					where = l.Service + " in Kubernetes namespace " + l.Namespace
 				}
 				if l.User != "" || l.Password != "" {
 					where += ", " + login(l.User, l.Password)
@@ -306,14 +316,14 @@ func printSummary(w io.Writer, sum *Summary) {
 		}
 		if n.Kubeconfig != "" {
 			row("Kubeconfig", n.Kubeconfig)
-			row("To use kubectl", "dblaunch shell "+n.Node)
+			row("To use kubectl", dbl+" shell "+n.Node)
 		} else if n.Container != "" {
-			row("To open a shell on the node", "dblaunch exec "+n.Node)
+			row("To open a shell on the node", dbl+" exec "+n.Node)
 		}
 	}
 	for _, r := range sum.ReplicaSets {
 		rows = append(rows, [2]string{"Replica set " + r.Name + " (" + strings.Join(r.Nodes, ", ") + ")"})
-		row("To connect to the replica set", "dblaunch exec "+r.Nodes[0]+" -- "+r.Client+" "+shellQuote(r.URI))
+		row("To connect to the replica set", dbl+" exec "+r.Nodes[0]+" -- "+r.Client+" "+shellQuote(r.URI))
 	}
 	w0 := 0
 	for _, r := range rows {
@@ -328,8 +338,14 @@ func printSummary(w io.Writer, sum *Summary) {
 		}
 		fmt.Fprintf(w, "%-*s  %s\n", w0, r[0], r[1])
 	}
-	if !sum.HostReachable {
-		fmt.Fprintln(w, "\nDocker Desktop: node addresses are reachable from other nodes, not from this host.\nUse dblaunch exec, or publish a port with expose= (pmm takes port=).")
+	// Only nodes with an address are concerned: a k3d node is reached
+	// through kubectl.
+	osNodes := false
+	for _, n := range sum.Nodes {
+		osNodes = osNodes || n.Kubeconfig == ""
+	}
+	if !sum.HostReachable && osNodes {
+		fmt.Fprintf(w, "\nDocker Desktop: node addresses are reachable from other nodes, not from this host.\nUse %s exec, or publish a port with expose= (pmm takes port=).\n", dbl)
 	}
 }
 

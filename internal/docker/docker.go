@@ -46,12 +46,37 @@ func NewScope(user, namespace string) Scope {
 	return Scope{User: clean(user), Namespace: clean(namespace)}
 }
 
-// Network is the namespace network name.
-func (s Scope) Network() string { return "dbl-" + s.User + "-" + s.Namespace }
+// prefix names the namespace's containers as anydbver does: user-node0
+// in the default namespace, ns-user-node0 in another.
+func (s Scope) prefix() string {
+	if s.Namespace == DefaultNamespace {
+		return s.User
+	}
+	return s.Namespace + "-" + s.User
+}
+
+// Network is the namespace network name. anydbver's ends in -anydbver;
+// this one never takes over an anydbver network of the same namespace.
+func (s Scope) Network() string { return s.prefix() + "-dblaunch" }
+
+// NameFree fails when a container that dbLaunch does not own holds name.
+// Names follow anydbver's, so an anydbver environment of the same
+// namespace can hold it; dbLaunch never removes what it did not create.
+// The namespace's own containers are gone by then (namespace/clean).
+func NameFree(ctx context.Context, name string) error {
+	out, err := Run(ctx, "ps", "-a", "--filter", "name=^"+name+"$", "--format", `owner={{.Label "`+LabelUser+`"}}`)
+	if err != nil || strings.TrimSpace(out) != "owner=" {
+		return nil // free, or a dbLaunch node
+	}
+	return fmt.Errorf("container %s already exists and is not a dbLaunch node (an anydbver environment?): deploy with another namespace (-n), or remove it with the tool that created it", name)
+}
+
+// legacyNetwork is the network name of dbLaunch 0.3 and earlier.
+func (s Scope) legacyNetwork() string { return "dbl-" + s.User + "-" + s.Namespace }
 
 // Container is the container name of a node.
 func (s Scope) Container(node string) string {
-	return "dbl-" + s.User + "-" + s.Namespace + "-" + clean(node)
+	return s.prefix() + "-" + clean(node)
 }
 
 // Labels returns the labels of a node container.
@@ -170,19 +195,31 @@ func Destroy(ctx context.Context, s Scope) error {
 			return err
 		}
 	}
-	// Volumes the namespace's nodes share (dbl-<user>-<ns>-*).
-	if vols, err := Run(ctx, "volume", "ls", "-q", "--filter", "name="+s.Network()+"-"); err == nil {
-		if v := strings.Fields(vols); len(v) > 0 {
-			_, _ = Run(ctx, append([]string{"volume", "rm", "-f"}, v...)...)
+	// Volumes the namespace's nodes share (<network>-*).
+	for _, net := range []string{s.Network(), s.legacyNetwork()} {
+		if vols, err := Run(ctx, "volume", "ls", "-q", "--filter", "name="+net+"-"); err == nil {
+			if v := strings.Fields(vols); len(v) > 0 {
+				_, _ = Run(ctx, append([]string{"volume", "rm", "-f"}, v...)...)
+			}
 		}
 	}
-	nets, err := Run(ctx, "network", "ls", "-q", "--filter", "name=^"+s.Network()+"$")
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(nets) != "" {
-		if _, err := Run(ctx, "network", "rm", s.Network()); err != nil {
+	for _, name := range []string{s.Network(), s.legacyNetwork()} {
+		nets, err := Run(ctx, "network", "ls", "-q", "--filter", "name=^"+name+"$")
+		if err != nil {
 			return err
+		}
+		if strings.TrimSpace(nets) != "" {
+			// k3d cluster delete leaves its helper (k3d-<cluster>-tools,
+			// without dbLaunch's labels) on the network, which then cannot
+			// be removed. The network is dbLaunch's: its k3d leftovers go.
+			if left, err := Run(ctx, "ps", "-aq", "--filter", "network="+name, "--filter", "label=app=k3d"); err == nil {
+				if ids := strings.Fields(left); len(ids) > 0 {
+					_, _ = Run(ctx, append([]string{"rm", "-f", "-v"}, ids...)...)
+				}
+			}
+			if _, err := Run(ctx, "network", "rm", name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

@@ -236,6 +236,10 @@ echo "getent passwd dba does not see the directory"; exit 1
 		member = StepID(n.Name, mongo.Keyword, "join")
 	}
 	primary := mongo.Get("replica-set") == "" || mongo.Get("master") == ""
+	if c.Has("native") {
+		mongoNativeLDAPStep(g, x, n, c, mongo, srv, sc, configure, member, primary)
+		return
+	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "mongodb"), Node: n.Name, Deps: []string{configure, member}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
@@ -270,6 +274,53 @@ for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?dir
 				js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
 const ext = db.getSiblingDB("$external");
 if (!ext.getUser("perconaro")) ext.createUser({user: "perconaro", roles: [{role: "read", db: "percona"}]});`
+				script += mongosh(uri, js)
+			}
+			_, err := x.Exec(ctx, n.Name, script)
+			return err
+		},
+	})
+}
+
+// mongoNativeLDAPStep sets up PSMDB's own LDAP support
+// (ldap-master:nodeN,native): mongod binds to the LDAP server itself, maps
+// a login to uid=<login>,ou=People and takes its roles from the posix
+// groups that list it. Group dbas (dba) is root, group developers
+// (perconaro) reads the percona database.
+func mongoNativeLDAPStep(g *engine.Graph, x *Ctx, n *plan.Node, c, mongo *plan.Component, srv string, sc *plan.Component, configure, member string, primary bool) {
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "mongodb"), Node: n.Name, Deps: []string{configure, member}, Timeout: 3 * time.Minute,
+		Run: func(ctx context.Context) error {
+			script := fmt.Sprintf(`if ! grep -q '^  ldap:' /etc/mongod.conf; then
+cat > /tmp/dblaunch-ldap.yaml <<'DBLAUNCH_LDAP'
+  ldap:
+    servers: "%[1]s"
+    transportSecurity: none
+    bind:
+      method: simple
+      queryUser: "cn=ldapadm,%[2]s"
+      queryPassword: %[3]s
+    userToDNMapping: '[{match: "(.+)", substitution: "uid={0},ou=People,%[2]s"}]'
+    authz:
+      queryTemplate: "ou=Group,%[2]s??one?(memberUid={PROVIDED_USER})"
+DBLAUNCH_LDAP
+  awk '{print} /^security:/ {while ((getline l < "/tmp/dblaunch-ldap.yaml") > 0) print l}' /etc/mongod.conf > /tmp/mongod.conf.new
+  cat /tmp/mongod.conf.new > /etc/mongod.conf; rm -f /tmp/mongod.conf.new /tmp/dblaunch-ldap.yaml
+fi
+grep -q 'authenticationMechanisms' /etc/mongod.conf || printf 'setParameter:\n  authenticationMechanisms: PLAIN,SCRAM-SHA-1,SCRAM-SHA-256\n' >> /etc/mongod.conf
+systemctl restart mongod || { journalctl -u mongod --no-pager | tail -15; tail -20 /var/log/mongo/mongod.log /var/log/mongodb/mongod.log 2>/dev/null; exit 1; }
+for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 0.1; done
+`, srv, ldapBase, yamlQuote(sc.Get("password")))
+			if primary {
+				user, pass := mongo.Get("user"), mongo.Get("password")
+				uri := mongoURI(user, pass)
+				if rs := mongo.Get("replica-set"); rs != "" {
+					uri = fmt.Sprintf("mongodb://%s:%s@%s:27017/admin?authSource=admin&replicaSet=%s", urlEscape(user), urlEscape(pass), n.Name, rs)
+				}
+				js := fmt.Sprintf(`for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
+const a = db.getSiblingDB("admin");
+const roles = {"cn=dbas,ou=Group,%[1]s": [{role: "root", db: "admin"}], "cn=developers,ou=Group,%[1]s": [{role: "read", db: "percona"}]};
+for (const [r, inherit] of Object.entries(roles)) if (!a.getRole(r)) a.createRole({role: r, privileges: [], roles: inherit});`, ldapBase)
 				script += mongosh(uri, js)
 			}
 			_, err := x.Exec(ctx, n.Name, script)
@@ -359,6 +410,22 @@ func ldapClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 				shellQuote(sc.Get("password"))))
 			return err
 		}})
+		if c.Has("native") {
+			checks = append(checks, Check{Name: "dba logs in to MongoDB through native LDAP and is root through group dbas", Run: func(ctx context.Context) error {
+				out, err := x.Exec(ctx, n.Name, fmt.Sprintf(`mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --authenticationMechanism PLAIN --authenticationDatabase '$external' -u dba -p %s --eval 'JSON.stringify(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles) + " getCmdLineOpts=" + db.adminCommand({getCmdLineOpts: 1}).ok' 2>&1`,
+					shellQuote(sc.Get("password"))))
+				if err != nil {
+					return err
+				}
+				if !strings.Contains(out, "cn=dbas,ou=Group") || !strings.Contains(out, "getCmdLineOpts=1") {
+					return fmt.Errorf("dba is not root through group dbas: %s", strings.TrimSpace(out))
+				}
+				return nil
+			}})
+		}
 	}
 	return checks
 }
+
+// yamlQuote quotes s as a single-quoted YAML scalar.
+func yamlQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

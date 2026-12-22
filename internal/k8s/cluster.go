@@ -110,6 +110,10 @@ func ensureMirrors(ctx context.Context, s docker.Scope, cache string) (string, e
 // also merges the cluster into ~/.kube/config and switches to it.
 func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOptions) error {
 	name := ClusterName(s, node)
+	// anydbver names its k3d clusters the same way: never delete one.
+	if err := docker.NameFree(ctx, "k3d-"+name+"-server-0"); err != nil {
+		return fmt.Errorf("k3d cluster %s already exists and is not dbLaunch's: deploy with another namespace (-n)", name)
+	}
 	// A cluster of a previous deploy of this namespace goes first.
 	_, _ = run(ctx, nil, "k3d", "cluster", "delete", name)
 	if o.Nodes <= 0 {

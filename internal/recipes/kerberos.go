@@ -8,13 +8,14 @@ import (
 
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
 // Kerberos, as in anydbver: `kerberos` provisions a Samba Active Directory
 // domain controller (realm EXAMPLE.NET, domain EXAMPLE, administrator
-// password MyPassword2026) with users dbauser01..03 (DbaPassword1..3) and
-// devuser01..03 (DevPassword1..3). It needs a Debian or Ubuntu node
+// password secret) with users dbauser01..03 and devuser01..03, password
+// secret. It needs a Debian or Ubuntu node
 // (os:jammy). psmdb,kerberos-server=nodeN gets a service principal and
 // keytab from that KDC, enables GSSAPI, and creates the $external user
 // dbauser01@EXAMPLE.NET with the root role. Unlike anydbver, the node's
@@ -37,17 +38,21 @@ func kerberosImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install
 // a deploy's critical path. The DC is named after the node, which is the
 // container's hostname at run time. The domain SID and keys are the same
 // in every deploy from this image, which a throwaway KDC does not mind.
+// Provisioning requires a complex password, so the domain is provisioned
+// with one, then complexity is turned off and every account gets pass.
 // An image build has no CAP_SYS_ADMIN for security.* xattrs, so the NT
 // ACLs of sysvol live in tdb files instead.
 func sambaProvision(node, pass string) string {
 	return fmt.Sprintf(`rm -f /etc/samba/smb.conf && \
 samba-tool domain provision --realm=%[1]s --domain=EXAMPLE --server-role=dc --dns-backend=SAMBA_INTERNAL \
-  --host-name=%[2]s --option="netbios name = %[3]s" --adminpass=%[4]s \
+  --host-name=%[2]s --option="netbios name = %[3]s" --adminpass=Provision-Only-1 \
   --option="posix:eadb = /var/lib/samba/private/eadb.tdb" --option="vfs objects = dfs_samba4 acl_xattr xattr_tdb" \
   --option="xattr_tdb:file = /var/lib/samba/private/xattr.tdb" \
   --option="ldap server require strong auth = No" --option="dns forwarder = 127.0.0.11" >/tmp/provision.log 2>&1 || { tail -20 /tmp/provision.log; exit 1; }; \
-for i in 1 2 3; do samba-tool user create dbauser0$i DbaPassword$i >/dev/null && samba-tool user create devuser0$i DevPassword$i >/dev/null || exit 1; done; \
-rm -f /tmp/provision.log`, krbRealm, node, strings.ToUpper(node), shellQuote(pass))
+samba-tool domain passwordsettings set --complexity=off --min-pwd-length=0 --history-length=0 --min-pwd-age=0 --max-pwd-age=0 >/dev/null && \
+samba-tool user setpassword Administrator --newpassword=%[4]s >/dev/null && \
+for i in 1 2 3; do samba-tool user create dbauser0$i %[5]s >/dev/null && samba-tool user create devuser0$i %[5]s >/dev/null || exit 1; done; \
+rm -f /tmp/provision.log`, krbRealm, node, strings.ToUpper(node), shellQuote(pass), shellQuote(krbUserPassword))
 }
 
 func kerberosSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -83,17 +88,21 @@ touch /root/kerberos-samba.configured
 	}
 }
 
+// krbUserPassword is the password of every domain user: the database
+// users and the services' accounts.
+const krbUserPassword = keywords.DefaultPassword
+
 // krbUsers are the domain users the databases accept through GSSAPI.
 const krbUsers = "dbauser01,dbauser02,dbauser03,devuser01,devuser02,devuser03"
 
 // kerberosKeytab creates service user svc with the SPN and returns the
 // keytab, base64 encoded.
 func kerberosKeytab(ctx context.Context, x *Ctx, kdc, svc, spn string) (string, error) {
-	kt, err := x.Exec(ctx, kdc, fmt.Sprintf(`samba-tool user show %[1]s >/dev/null 2>&1 || samba-tool user create %[1]s 'SvcPassword2026' >/dev/null
+	kt, err := x.Exec(ctx, kdc, fmt.Sprintf(`samba-tool user show %[1]s >/dev/null 2>&1 || samba-tool user create %[1]s %[3]s >/dev/null
 samba-tool spn list %[1]s 2>/dev/null | grep -q '%[2]s' || samba-tool spn add %[2]s %[1]s >/dev/null
 rm -f /tmp/%[1]s.keytab
 samba-tool domain exportkeytab /tmp/%[1]s.keytab --principal=%[2]s >/dev/null
-echo; base64 -w0 /tmp/%[1]s.keytab`, svc, spn))
+echo; base64 -w0 /tmp/%[1]s.keytab`, svc, spn, shellQuote(krbUserPassword)))
 	if err != nil {
 		return "", err
 	}
@@ -143,7 +152,7 @@ END $$;`)
 func kerberosPGCheck(x *Ctx, n *plan.Node, pg *plan.Component) Check {
 	return Check{Name: "dbauser01@" + krbRealm + " logs in to PostgreSQL with Kerberos", Run: func(ctx context.Context) error {
 		_, err := x.Exec(ctx, n.Name, pgEnv(pgMajor(pg))+fmt.Sprintf(`export KRB5CCNAME=/tmp/dblaunch-krb5cc
-echo DbaPassword1 | kinit dbauser01@%[1]s >/dev/null
+echo `+krbUserPassword+` | kinit dbauser01@%[1]s >/dev/null
 for i in $(seq 1 100); do
   u=$(cd /tmp && $BIN/psql -X -w -At "host=%[2]s user=dbauser01 dbname=postgres" -c 'SELECT current_user' 2>/tmp/dblaunch-krb.err) && break; sleep 0.1
 done
@@ -155,7 +164,7 @@ kdestroy
 
 func kerberosChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	return []Check{{Name: "dbauser01 gets a Kerberos ticket", Run: func(ctx context.Context) error {
-		_, err := x.Exec(ctx, n.Name, "echo DbaPassword1 | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
+		_, err := x.Exec(ctx, n.Name, "echo "+krbUserPassword+" | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
 		return err
 	}}}
 }
@@ -236,7 +245,7 @@ if (!ext.getUser("dbauser01@` + krbRealm + `")) ext.createUser({user: "dbauser01
 func kerberosMongoCheck(x *Ctx, n *plan.Node) Check {
 	return Check{Name: "dbauser01@" + krbRealm + " logs in to MongoDB with Kerberos", Run: func(ctx context.Context) error {
 		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`export KRB5CCNAME=/tmp/dblaunch-krb5cc
-echo DbaPassword1 | kinit dbauser01@%[1]s >/dev/null
+echo `+krbUserPassword+` | kinit dbauser01@%[1]s >/dev/null
 mongosh --quiet --norc "mongodb://dbauser01%%40%[1]s@%[2]s:27017/?authMechanism=GSSAPI&authSource=%%24external&directConnection=true" --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q dbauser01
 kdestroy`, krbRealm, n.Name))
 		return err
@@ -262,7 +271,7 @@ func kerberosMySQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, my *plan.Componen
 // kerberosMySQLCheck proves dbauser01 gets a ticket from the node.
 func kerberosMySQLCheck(x *Ctx, n *plan.Node) Check {
 	return Check{Name: "dbauser01@" + krbRealm + " gets a Kerberos ticket here", Run: func(ctx context.Context) error {
-		_, err := x.Exec(ctx, n.Name, "export KRB5CCNAME=/tmp/dblaunch-krb5cc\necho DbaPassword1 | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
+		_, err := x.Exec(ctx, n.Name, "export KRB5CCNAME=/tmp/dblaunch-krb5cc\necho "+krbUserPassword+" | kinit dbauser01@"+krbRealm+" >/dev/null && klist -s && kdestroy")
 		return err
 	}}
 }

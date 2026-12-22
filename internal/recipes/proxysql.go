@@ -8,12 +8,13 @@ import (
 
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
 // ProxySQL (percona-proxysql:master=nodeN) in front of an async
 // replication topology, wired as anydbver wires it: admin on 6032 as
-// admin/admin (radmin/radmin for clustering), traffic on 6033 as the
+// admin/secret (radmin/secret for clustering), traffic on 6033 as the
 // database user, the source in writer hostgroup 1 and its replicas (set
 // read_only) in reader hostgroup 2, SELECTs to the readers except SELECT
 // ... FOR UPDATE, and the monitor user repl with the database password.
@@ -79,7 +80,13 @@ func mysqlTopology(x *Ctx, src string) (srcKw string, replicas, deps []string) {
 	return sc.Keyword, replicas, deps
 }
 
-const proxysqlAdmin = "mysql -h127.0.0.1 -P6032 -uadmin -padmin -N"
+const proxysqlAdmin = "mysql -h127.0.0.1 -P6032 -uadmin -p" + keywords.DefaultPassword + " -N"
+
+// proxysqlCreds sets the admin logins: admin for local use, radmin for
+// ProxySQL clustering, both with the default password.
+const proxysqlCreds = "UPDATE global_variables SET variable_value='admin:" + keywords.DefaultPassword + ";radmin:" + keywords.DefaultPassword + "' WHERE variable_name='admin-admin_credentials';\n" +
+	"UPDATE global_variables SET variable_value='radmin' WHERE variable_name='admin-cluster_username';\n" +
+	"UPDATE global_variables SET variable_value='" + keywords.DefaultPassword + "' WHERE variable_name='admin-cluster_password';\n"
 
 func proxysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	configure := StepID(n.Name, c.Keyword, "configure")
@@ -89,7 +96,17 @@ func proxysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	// systemd 252, and the package's preset already enabled it.
 	start := `systemctl enable proxysql >/dev/null 2>&1 || true
 systemctl start proxysql || { journalctl -u proxysql --no-pager | tail -15; exit 1; }
-for i in $(seq 1 300); do ` + proxysqlAdmin + ` -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.1; done
+# A new ProxySQL answers as admin/admin until its credentials are set.
+for i in $(seq 1 300); do
+  ` + proxysqlAdmin + ` -e 'SELECT 1' >/dev/null 2>&1 && break
+  if mysql -h127.0.0.1 -P6032 -uadmin -padmin -N -e 'SELECT 1' >/dev/null 2>&1; then
+    mysql -h127.0.0.1 -P6032 -uadmin -padmin -N <<'DBLAUNCH_CREDS'
+` + proxysqlCreds + `LOAD ADMIN VARIABLES TO RUNTIME; SAVE ADMIN VARIABLES TO DISK;
+DBLAUNCH_CREDS
+  fi
+  sleep 0.1
+done
+` + proxysqlAdmin + ` -e 'SELECT 1' >/dev/null
 `
 	if src == "" {
 		g.Add(engine.Step{ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 2 * time.Minute,
@@ -127,8 +144,6 @@ DBLAUNCH_SQL2
 			sql.WriteString("UPDATE global_variables SET variable_value='repl' WHERE variable_name='mysql-monitor_username';\n")
 			fmt.Fprintf(&sql, "UPDATE global_variables SET variable_value=%s WHERE variable_name='mysql-monitor_password';\n", sqlString(pass))
 			sql.WriteString("UPDATE global_variables SET variable_value='200' WHERE variable_name IN ('mysql-monitor_read_only_interval','mysql-monitor_replication_lag_interval');\n")
-			sql.WriteString("UPDATE global_variables SET variable_value='admin:admin;radmin:radmin' WHERE variable_name='admin-admin_credentials';\n")
-			sql.WriteString("UPDATE global_variables SET variable_value='radmin' WHERE variable_name IN ('admin-cluster_username','admin-cluster_password');\n")
 			sql.WriteString("UPDATE global_variables SET variable_value='100' WHERE variable_name='admin-cluster_check_status_frequency';\n")
 			sql.WriteString("DELETE FROM mysql_users; DELETE FROM mysql_servers; DELETE FROM mysql_replication_hostgroups; DELETE FROM mysql_query_rules;\n")
 			fmt.Fprintf(&sql, "INSERT INTO mysql_users (username, password, default_hostgroup) VALUES (%s, %s, 1);\n", sqlString(user), sqlString(pass))

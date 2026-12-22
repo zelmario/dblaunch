@@ -58,3 +58,6 @@ el9-kerberos-ps       | os:jammy kerberos node1 os:el9 ps:8.4,kerberos-server=no
 jammy-ldap-psmdb-rs   | ldap node1 os:jammy ldap-master:default psmdb:8.0,replica-set=rs0 node2 os:jammy psmdb:8.0,replica-set=rs0,master=node1
 el9-coroot-pg         | node0 coroot node1 os:el9 pg:17 coroot-client:server=node0 node2 os:el9 pg:17,master=node1 coroot-client:server=node0
 el9-orchestrator      | os:el9 ps:8.0 node1 os:el9 ps:8.0,master=node0 node2 os:el9 ps:8.0,master=node0 node3 os:el9 percona-orchestrator:master=node0
+ldap-native-psmdb80-rs | ldap node1 ldap-master:node0,native psmdb:8.0,replica-set=rs0 node2 ldap-master:node0,native psmdb:8.0,replica-set=rs0,master=node1 node3 ldap-master:node0,native psmdb:8.0,replica-set=rs0,master=node1
+ldap-native-psmdb60    | ldap node1 ldap-master:node0,native psmdb:6.0
+ldap-native-jammy-70   | ldap node1 os:jammy ldap-master:node0,native psmdb:7.0,replica-set=rs0 node2 os:jammy ldap-master:node0,native psmdb:7.0,replica-set=rs0,master=node1

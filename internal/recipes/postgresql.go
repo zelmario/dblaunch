@@ -13,7 +13,7 @@ import (
 
 // PostgreSQL: PGDG PostgreSQL and Percona Distribution for PostgreSQL.
 // Kept as anydbver users know it: user postgres with password
-// "verysecretpassword1^", listening on every interface, md5 from any
+// "secret", listening on every interface, md5 from any
 // host (replication included), and root running psql without a password.
 func init() {
 	r := Recipe{Image: pgImage, Steps: pgSteps, Checks: pgChecks}

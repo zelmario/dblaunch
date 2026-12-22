@@ -216,6 +216,12 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 		}
 		n.Components = append(n.Components, c)
 	}
+	for _, c := range n.Components {
+		if c.Keyword == "ldap-master" && c.Has("native") && !hasPSMDB(n) {
+			errs.add(CodeUnknownOption, n.Name+": ldap-master:...,native needs psmdb on the node",
+				"Native LDAP is a Percona Server for MongoDB feature. Without native, ldap-master works with any database.")
+		}
+	}
 	switch {
 	case k8s:
 		n.Provider, n.OS = ProviderK8s, ""
@@ -263,7 +269,21 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 		c.Typed = t.Keyword
 	}
 	if kw.NodeList {
-		c.Nodes, c.Refs = parseNodeList(node, kw.Name, t.Rest, defined, keep, errs)
+		rest := t.Rest
+		if kw.Name == "ldap-master" {
+			// ldap-master:node0,native: PSMDB's own LDAP support instead
+			// of saslauthd.
+			var parts []string
+			for _, p := range strings.Split(rest, ",") {
+				if p == "native" {
+					c.Options["native"] = ""
+					continue
+				}
+				parts = append(parts, p)
+			}
+			rest = strings.Join(parts, ",")
+		}
+		c.Nodes, c.Refs = parseNodeList(node, kw.Name, rest, defined, keep, errs)
 		return c
 	}
 	if image && c.Spec == "" && len(t.Options) > 0 && !t.Options[0].HasValue {
@@ -427,6 +447,15 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 
 // Get returns an option value, or "" when it is not set.
 func (c *Component) Get(name string) string { return c.Options[name] }
+
+func hasPSMDB(n *Node) bool {
+	for _, c := range n.Components {
+		if c.Keyword == "percona-server-mongodb" {
+			return true
+		}
+	}
+	return false
+}
 
 // Has reports whether an option or flag was set.
 func (c *Component) Has(name string) bool { _, ok := c.Options[name]; return ok }

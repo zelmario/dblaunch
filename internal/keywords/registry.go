@@ -93,10 +93,11 @@ func (k *Keyword) OptionNames(image bool) []string {
 
 // Default values shared by many keywords.
 const (
-	DefaultPassword      = "verysecretpassword1^"
-	DefaultCluster       = "cluster1"
-	DefaultMinioAccess   = "UIdgE4sXPBTcBB4eEawU"
-	DefaultMinioSecret   = "7UdlDzBF769dbIOMVILV"
+	DefaultPassword = "secret"
+	DefaultCluster  = "cluster1"
+	// MinIO requires a secret key of 8 characters or more: its own default.
+	DefaultMinioAccess   = "minioadmin"
+	DefaultMinioSecret   = "minioadmin"
 	DefaultMinioBucket   = "backup"
 	DefaultMongoUser     = "dba"
 	DefaultMongoPassword = "secret"
@@ -215,7 +216,7 @@ var all = []*Keyword{
 		ImageOptions: join(imageCommon, opts(v("admin-port", ""), v("certs", ""), v("port", "")))},
 	{Name: "ldap", Options: join(common, opts(v("password", DefaultMongoPassword), v("user", DefaultMongoUser)))},
 	{Name: "ldap-master", NodeList: true, Options: common},
-	{Name: "kerberos", Options: join(common, opts(v("password", "MyPassword2026")))},
+	{Name: "kerberos", Options: join(common, opts(v("password", DefaultPassword)))},
 	{Name: "nfs-server", Aliases: []string{"nfs"}, Options: common},
 	{Name: "nfs-client", Options: join(common, opts(ref("server"), v("mount", "/mnt/nfs")))},
 	{Name: "pmm-client", Product: true, Image: true,

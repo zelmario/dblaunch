@@ -3,6 +3,7 @@ package recipes
 import (
 	"strings"
 
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -80,8 +81,8 @@ func Access(n *plan.Node, c *plan.Component) []Endpoint {
 	case kw == "percona-proxysql":
 		return []Endpoint{
 			{Name: "ProxySQL traffic", Port: 6033, User: user, Password: pass},
-			{Name: "ProxySQL admin", Port: 6032, User: "admin", Password: "admin",
-				Client: "mysql -uadmin -padmin -h127.0.0.1 -P6032"},
+			{Name: "ProxySQL admin", Port: 6032, User: "admin", Password: keywords.DefaultPassword,
+				Client: "mysql -uadmin -p" + keywords.DefaultPassword + " -h127.0.0.1 -P6032"},
 		}
 	case kw == "percona-orchestrator":
 		return []Endpoint{{Name: "Orchestrator", Port: 3000, Scheme: "http"}}
@@ -100,13 +101,29 @@ func Access(n *plan.Node, c *plan.Component) []Endpoint {
 	case kw == "patroni":
 		return []Endpoint{{Name: "Patroni REST API", Port: 8008, Scheme: "http", Client: "patronictl list"}}
 	case kw == "coroot-server":
-		return []Endpoint{{Name: "Coroot web UI", Port: 8080, Scheme: "http", User: "admin", Password: "admin"}}
+		return []Endpoint{{Name: "Coroot web UI", Port: 8080, Scheme: "http", User: "admin", Password: corootPassword}}
 	case kw == "ldap":
 		return []Endpoint{{Name: "LDAP", Port: 389, User: "cn=ldapadm," + ldapBase, Password: pass,
 			Note: "users dba, perconaro and postgres with the same password"}}
+	case kw == "ldap-master":
+		// PSMDB takes LDAP logins in $external through saslauthd (PLAIN);
+		// dba stays a local SCRAM user. The password is the ldap server's.
+		for _, o := range n.Components {
+			if isMongo(o.Keyword) && c.Has("native") {
+				return []Endpoint{{Name: "MongoDB with LDAP", Port: 27017, User: "dba", Password: keywords.DefaultMongoPassword,
+					Client: "mongosh -u dba -p " + keywords.DefaultMongoPassword + " --authenticationDatabase '$external' --authenticationMechanism PLAIN",
+					Note:   "native LDAP, roles from LDAP groups: dbas (dba) is root, developers (perconaro) reads database percona"}}
+			}
+			if isMongo(o.Keyword) {
+				return []Endpoint{{Name: "MongoDB with LDAP", Port: 27017, User: "perconaro", Password: keywords.DefaultMongoPassword,
+					Client: "mongosh -u perconaro -p " + keywords.DefaultMongoPassword + " --authenticationDatabase '$external' --authenticationMechanism PLAIN",
+					Note:   "read on database percona, checked against the LDAP server by saslauthd"}}
+			}
+		}
+		return nil
 	case kw == "kerberos":
 		return []Endpoint{{Name: "Kerberos KDC", Port: 88, User: "Administrator", Password: pass,
-			Note: "realm EXAMPLE.NET; users dbauser01..03 (DbaPassword1..3), devuser01..03 (DevPassword1..3)"}}
+			Note: "realm EXAMPLE.NET; users dbauser01..03 and devuser01..03, password " + keywords.DefaultPassword + ""}}
 	case kw == "nfs-server":
 		return []Endpoint{{Name: "NFS", Port: 2049, Note: "export /srv/nfs"}}
 	case kw == "percona-backup-mongodb":

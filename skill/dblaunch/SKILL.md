@@ -38,14 +38,18 @@ dblaunch deploy [node0 keywords] node1 [keywords] node2 [keywords] ...
 
 ## Defaults
 
-The users, passwords and ports are anydbver's, so support notes keep working:
+The users and ports are anydbver's, so support notes keep working. Every password is `secret`:
 
 | Product | User | Password |
 |---|---|---|
-| MySQL family (`ps`, `mysql`, `mariadb`, `pxc`, `alisql`) | `root` | `verysecretpassword1^` |
-| PostgreSQL family (`pg`, `ppg`) | `postgres` | `verysecretpassword1^` |
+| MySQL family (`ps`, `mysql`, `mariadb`, `pxc`, `alisql`) | `root` | `secret` |
+| PostgreSQL family (`pg`, `ppg`) | `postgres` | `secret` |
 | MongoDB family (`psmdb`, `mongodb`) | `dba` | `secret` |
-| PMM | `admin` | `verysecretpassword1^` |
+| PMM | `admin` | `secret` |
+| ProxySQL admin (6032) | `admin` | `secret` |
+| Coroot | `admin` | `secret` |
+| Kerberos (`dbauser01..03`, `devuser01..03`) | | `secret` |
+| MinIO | `minioadmin` | `minioadmin` |
 
 MinIO uses the bucket `backup`. `user=` and `password=` change the database user, and replicas, proxies and tools connect with it.
 

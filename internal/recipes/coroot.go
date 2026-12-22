@@ -10,6 +10,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/docker"
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -30,7 +31,7 @@ func init() {
 
 const (
 	corootAdmin    = "admin"
-	corootPassword = "admin"
+	corootPassword = keywords.DefaultPassword
 	corootCH       = "clickhouse/clickhouse-server:24.3"
 	corootProm     = "prom/prometheus:v2.53.5"
 	corootCluster  = "ghcr.io/coroot/coroot-cluster-agent"

@@ -8,6 +8,7 @@ import (
 
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -51,7 +52,7 @@ func pgMajorOr(c *plan.Component) string {
 
 func pgPassword(c *plan.Component) string {
 	if c == nil || c.Get("password") == "" {
-		return "verysecretpassword1^"
+		return keywords.DefaultPassword
 	}
 	return c.Get("password")
 }

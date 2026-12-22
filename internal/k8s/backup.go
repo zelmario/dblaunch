@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -368,6 +369,9 @@ func WaitInitialBackup(ctx context.Context, kc string, c *plan.Component, timeou
 		}
 		if strings.Contains(out, "1") {
 			return true, "", nil
+		}
+		if a := Activity(ctx, kc, ns); a != "" {
+			engine.Report(ctx, "initial backup: "+a)
 		}
 		return false, "the initial backup of " + name + " in " + ns + " has not finished", nil
 	})

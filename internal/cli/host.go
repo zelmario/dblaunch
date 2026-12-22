@@ -64,6 +64,9 @@ func listCmd(g *globals) *cobra.Command {
 		RunE:  func(cmd *cobra.Command, args []string) error { return listContainers(g, all) },
 	}
 	c.Flags().BoolVarP(&all, "all", "a", false, "list every namespace")
+	// kubectl's spelling, which people type out of habit.
+	c.Flags().BoolVarP(&all, "all-namespaces", "A", false, "same as --all")
+	_ = c.Flags().MarkHidden("all-namespaces")
 	return c
 }
 
@@ -225,7 +228,11 @@ func namespaceCmd(g *globals) *cobra.Command {
 				return g.printJSON(out)
 			}
 			for _, n := range names {
-				fmt.Fprintf(g.stdout, "%s\t%d nodes\n", n, count[n])
+				unit := "nodes"
+				if count[n] == 1 {
+					unit = "node"
+				}
+				fmt.Fprintf(g.stdout, "%s\t%d %s\n", n, count[n], unit)
 			}
 			return nil
 		},
