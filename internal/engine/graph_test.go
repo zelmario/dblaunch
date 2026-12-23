@@ -35,7 +35,12 @@ func TestGraphParallelAndOrder(t *testing.T) {
 	if el := time.Since(t0); el > 250*time.Millisecond {
 		t.Errorf("not parallel: %v", el)
 	}
-	if order[len(order)-1] != "node1/join" {
+	// node2/install is not a dependency of the join, so it may finish after it.
+	pos := map[string]int{}
+	for i, id := range order {
+		pos[id] = i
+	}
+	if pos["node1/join"] < pos["node0/install"] || pos["node1/join"] < pos["node1/install"] {
 		t.Errorf("join ran before its dependencies: %v", order)
 	}
 	for _, r := range res {
