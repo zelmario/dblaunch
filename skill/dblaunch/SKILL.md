@@ -11,7 +11,7 @@ The command syntax is anydbver's. A command written for anydbver works with dbla
 
 ## Workflow
 
-1. **Check the plan first.** `dblaunch plan <deploy arguments>` validates everything and shows the nodes, images and steps, without creating anything. Add `--json` to read it.
+1. **Check the plan first.** `dblaunch plan <deploy arguments>` validates everything and shows the nodes, resolved versions and the vendor images of `docker-image` and `--fast` nodes, without creating anything. Add `--json` to read it.
 2. **Deploy.** `dblaunch deploy <arguments>` replaces whatever the namespace held.
 3. **Prove it works.** `dblaunch verify` runs real checks (a write read on every replica, a backup in MinIO, the service listed in PMM). Exit code 4 means a check failed; its output names the check.
 4. **Read the addresses and logins.** deploy ends with a summary of every node: its IP, each service's port, user, password and client command. `dblaunch info` prints it again, `dblaunch --json info` as JSON. Use it instead of guessing ports or passwords. Kubernetes operator passwords come from the cluster's secrets.

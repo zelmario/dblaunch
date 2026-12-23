@@ -97,7 +97,7 @@ Read it left to right. node0 gets Percona Server 8.4. node1 gets Percona Server 
 
 **Options that name a node wire nodes together**: `master=node0`, `s3=node0/backup`, `server=node0:8443`, `mongos-cfg:cfg0/node3`. Any keyword combines with any other, on any number of nodes. The examples here are samples, not a fixed list of topologies.
 
-Before you deploy, `plan` validates the command and shows the nodes, OS, resolved versions and images, without creating anything:
+Before you deploy, `plan` validates the command and shows the nodes, OS, resolved versions and the vendor image of each `docker-image` or `--fast` node, without creating anything. It also checks that those images and the operator versions you name exist:
 
 ```
 $ dblaunch plan ps:8.4 node1 ps:8.4,master=node0
@@ -260,6 +260,8 @@ Output omitted
 - Versions come from the version catalogue, read from the vendor repositories. Each binary carries the catalogue of its build day. `dblaunch update` downloads the newest one, and the newest dblaunch release when there is one.
 - A version is resolved for the node's OS and CPU. When a release does not exist there, the deploy stops before creating anything, with exit code 7 and the platforms that do have it.
 - PMM client versions carry the package release: `pmm-client:3.7.0-7`.
+- PostgreSQL tools are pinned the same way: `patroni:4.0.6`, `pgbackrest:2.55.0`, `barman:3.13.0`, and `pgbouncer:1.26.2,node1` (the version comes before the node list). Percona's apt repositories keep only recent builds, so an old version may exist on EL and not on Ubuntu: `dblaunch versions patroni --all` shows where. `verify` checks that the package installed is the build asked for. repmgr takes no version: its package is built for each PostgreSQL major.
+- A physical replica (`master=`, or Patroni) needs the same PostgreSQL major as its source. `plan` rejects `pg:17 node1 pg:16,master=node0`; add `wal=logical` for logical replication across majors.
 
 ## Operating systems
 
@@ -337,7 +339,7 @@ A mongos node runs `psmdb` (for the binaries) plus `mongos-cfg:cfg0/node3,node4`
 | `server=nodeN[:port]` | `pmm-client`, `coroot-client`, `nfs-client` | The server to register with or mount |
 | `master=nodeN` | `percona-proxysql`, `percona-orchestrator`, `patroni` | The source or cluster to work with |
 | `mysql=nodeN`, `port=` | `sysbench` | The MySQL server (or proxy) to load |
-| `node0,node1,...` | `haproxy-*`, `pgbouncer` | The backends, as the version part |
+| `node0,node1,...` | `haproxy-*`, `pgbouncer` | The backends, as the version part. `pgbouncer:1.26.2,node1` pins PgBouncer too |
 
 ### Container options
 
@@ -691,7 +693,7 @@ Repeat deploys are fast because installs are images, tagged by a hash of what th
 
 1. **Prebuilt images.** A nightly job publishes the images of common combinations (`internal/corpus/prebuilt.txt`) to `ghcr.io/zelmario/dblaunch`, for x86_64 and arm64. Before building an image, dbLaunch pulls it when it is published: a first `ps:8.4` deploy downloads one image instead of installing packages. The tags hash the exact package versions, so they match when your catalogue is the night's one: run `dblaunch update`. `DBLAUNCH_IMAGE_REGISTRY=off` turns pulling off, and another value names your own registry.
 2. **Build ahead.** `dblaunch images build <deploy arguments>` builds the images a deploy needs without creating containers. Run it before a session or a demo, and the deploys during it take seconds.
-3. **Clean up.** `dblaunch destroy --remove-cache` removes dbLaunch's images and download caches; `--dry-run` shows what it would remove.
+3. **Clean up.** `dblaunch destroy --remove-cache` removes dbLaunch's images and download caches; `--dry-run` shows what it would remove. The images are shared by every user of the Docker host: on a shared host it also removes the unused images other users' next deploys would reuse, and they build them again.
 
 ## Injecting faults (chaos)
 

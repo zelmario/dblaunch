@@ -29,7 +29,8 @@ func pgbackrestImage(n *plan.Node, c *plan.Component, o images.OS) (images.Insta
 	if err != nil {
 		return images.Install{}, err
 	}
-	return images.Install{Repo: repo, Packages: []string{"percona-pgbackrest"}, EPEL: true}, nil
+	pkgs, repos := toolInstall(c, "percona-pgbackrest")
+	return images.Install{Repo: repo, Repos: repos, Packages: pkgs, EPEL: true}, nil
 }
 
 func pgbackrestConfig(x *Ctx, c *plan.Component, t *minioTarget) string {
@@ -159,7 +160,8 @@ func pgbackrestChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		return nil
 	}
 	primary := pg.Get("master") == ""
-	if hasKeyword(n, "patroni") {
+	patroni := hasKeyword(n, "patroni")
+	if patroni {
 		root, _ := patroniCluster(x.Plan, n.Name)
 		primary = root == n.Name && patroniComponent(n).Get("standby") == ""
 	}
@@ -170,7 +172,29 @@ func pgbackrestChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	if s3 := c.Get("s3"); s3 != "" {
 		where = "MinIO on " + s3
 	}
-	return []Check{{Name: "a full backup reaches " + where, Run: func(ctx context.Context) error {
-		return pgbackrestBackup(ctx, x, n.Name)
+	if !patroni {
+		return []Check{{Name: "a full backup reaches " + where, Run: func(ctx context.Context) error {
+			return pgbackrestBackup(ctx, x, n.Name)
+		}}}
+	}
+	// One check per Patroni cluster, run on whichever member leads it
+	// now: after a failover the first node is a replica.
+	return []Check{{Name: "a full backup from the Patroni leader reaches " + where, Run: func(ctx context.Context) error {
+		leader, err := patroniLeader(ctx, x, n.Name)
+		if err != nil {
+			return err
+		}
+		ln := x.Node(leader)
+		if ln == nil || !hasKeyword(ln, "pgbackrest") {
+			return fmt.Errorf("the Patroni leader %s has no pgbackrest", leader)
+		}
+		if leader != n.Name {
+			// A repository on the leader's own disk may not hold the
+			// stanza yet; stanza-create leaves an existing one as it is.
+			if _, err := x.Exec(ctx, leader, `cd /tmp && runuser -u postgres -- pgbackrest --stanza=db stanza-create >/tmp/dblaunch-stanza.log 2>&1 || { tail -20 /tmp/dblaunch-stanza.log; exit 1; }`); err != nil {
+				return err
+			}
+		}
+		return pgbackrestBackup(ctx, x, leader)
 	}}}
 }

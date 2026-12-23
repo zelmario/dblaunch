@@ -247,6 +247,21 @@ func pgdgRPM(g *generator, t target) ([]catalog.Repo, error) {
 	return out, nil
 }
 
+// pgdgCommonRPM returns PGDG's repository of tools shared by every major
+// (Barman, pgBackRest, Patroni builds of PGDG).
+func pgdgCommonRPM(g *generator, t target) ([]catalog.Repo, error) {
+	o := osDefs[t.OS]
+	if o.suse() {
+		return nil, nil
+	}
+	return []catalog.Repo{{
+		Kind:    "rpm",
+		Name:    "pgdg-common",
+		BaseURL: fmt.Sprintf("https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-%s-%s/", o.Major, t.Arch),
+		GPGKey:  pgdgRPMKey(t, "17"),
+	}}, nil
+}
+
 // pgdgDeb returns the live PGDG apt repository, then the archive that
 // keeps every older build. A release from the archive needs both enabled.
 func pgdgDeb(_ *generator, t target) ([]catalog.Repo, error) {
@@ -628,6 +643,20 @@ var products = []product{
 			debSrc(perconaRepos("", "ps4m"), rules{Anchor: re(`^percona-search-mongodb$`)}),
 		},
 	},
+	// PostgreSQL tools. Percona publishes the same builds in every ppg-N
+	// repository; a release names the first one that has it, and the
+	// recipes install from the node's own ppg repository when it has the
+	// build too.
+	pgTool("patroni", "Patroni", "percona-patroni"),
+	pgTool("pgbackrest", "pgBackRest", "percona-pgbackrest"),
+	pgTool("pgbouncer", "PgBouncer", "percona-pgbouncer"),
+	{
+		Keyword: "barman", Display: "Barman", Series: seriesN(2),
+		Sources: []source{
+			rpmSrc(pgdgCommonRPM, rules{Anchor: re(`^barman$`), Optional: []string{"barman-cli", "python3-barman"}}),
+			debSrc(pgdgDeb, rules{Anchor: re(`^barman$`), Optional: []string{"barman-cli", "python3-barman"}}),
+		},
+	},
 	{
 		Keyword: "sysbench", Display: "Sysbench", Series: seriesN(1),
 		Sources: []source{
@@ -636,4 +665,16 @@ var products = []product{
 			debSrc(perconaRepos("", "sysbench"), rules{Anchor: re(`^sysbench$`)}),
 		},
 	},
+}
+
+// pgTool is a PostgreSQL tool Percona packages in the ppg repositories.
+func pgTool(keyword, display, pkg string) product {
+	repos := perconaSeriesRepos("", `^ppg-\d+$`, "ppg-19", "ppg-18", "ppg-17", "ppg-16", "ppg-15", "ppg-14", "ppg-13", "ppg-12", "ppg-11")
+	return product{
+		Keyword: keyword, Display: display, Series: seriesN(2),
+		Sources: []source{
+			rpmSrc(repos, rules{Anchor: re("^" + pkg + "$")}),
+			debSrc(repos, rules{Anchor: re("^" + pkg + "$")}),
+		},
+	}
 }

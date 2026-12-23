@@ -63,7 +63,7 @@ var (
 	argsProp = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "deploy arguments, exactly as on the command line, for example [\"ps:8.4\", \"node1\", \"ps:8.4,master=node0\"]"}
 	nsProp   = map[string]any{"type": "string", "description": "namespace; empty for the default one"}
 	mcpTools = []mcpTool{
-		{Name: "plan", Description: "Show what a deploy would create (nodes, OS, resolved versions, images) without creating anything. Use it to check arguments first.",
+		{Name: "plan", Description: "Show what a deploy would create (nodes, OS, resolved versions, vendor images of image nodes) without creating anything. Use it to check arguments first.",
 			InputSchema: obj(map[string]any{"args": argsProp, "namespace": nsProp, "fast": boolProp}, "args")},
 		{Name: "deploy", Description: "Deploy an environment with anydbver's syntax. Replaces the namespace's environment unless keep is true. Returns the step events and the result; a failed deploy returns the failing step's output.",
 			InputSchema: obj(map[string]any{"args": argsProp, "namespace": nsProp, "fast": boolProp, "keep": boolProp}, "args")},

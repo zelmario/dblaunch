@@ -56,8 +56,15 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	x := &recipes.Ctx{Plan: p, Scope: o.Scope}
 	recipes.UsePlan(p)
 	var prep []string
+	if !o.Reconfigure {
+		// Before anything is removed: a version that does not exist must
+		// not cost the environment that was there.
+		g.Add(engine.Step{ID: "namespace/preflight", Timeout: time.Minute,
+			Run: func(ctx context.Context) error { return Preflight(ctx, p, o.DefaultTag) }})
+		prep = []string{"namespace/preflight"}
+	}
 	if !o.Keep && !o.Reconfigure {
-		g.Add(engine.Step{ID: "namespace/clean", Timeout: 2 * time.Minute,
+		g.Add(engine.Step{ID: "namespace/clean", Deps: prep, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error { return docker.Destroy(ctx, o.Scope) }})
 		prep = []string{"namespace/clean"}
 	}

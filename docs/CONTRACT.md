@@ -31,7 +31,7 @@ Where anydbver's behaviour is a bug (`docs/ANYDBVER_ISSUES.md` section 7), dbLau
 - `test` runs in the namespace given with `-n`, uses the running binary, adds `--registry-cache` to every `k3d` token, and exits 4 when a test fails. The tests are dbLaunch's own corpus, `internal/corpus/corpus.txt`, each proven by `verify`.
 - `playbook` reruns the configuration steps of the recorded deploy on the existing OS nodes, then runs `verify`, which sets the exit code.
 - `namespace create` and `container create` make bare OS nodes with systemd; `--privileged=false` gives an unprivileged node with a writable private cgroup (Docker 25 or later).
-- `destroy --remove-cache` removes the `dblaunch/*` images no container uses, the k3d registry mirror volumes and the chart and manifest caches. dbLaunch adds `--dry-run` to print the list first.
+- `destroy --remove-cache` removes the `dblaunch/*` images no container uses, the k3d registry mirror volumes and the chart and manifest caches. dbLaunch adds `--dry-run` to print the list first. The images are shared by every user of the Docker host, so on a shared host it removes images other users would reuse.
 
 ### 1.2 The deploy DSL
 

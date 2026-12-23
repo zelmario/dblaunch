@@ -154,17 +154,28 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
+	code, msg := plan.CodeError, err.Error()
 	var ee *ExitError
-	if errors.As(err, &ee) {
-		if ee.Err != nil && ee.Err.Error() != "" {
-			fmt.Fprintln(stderr, ee.Err)
+	switch {
+	case errors.As(err, &ee):
+		code, msg = ee.Code, ""
+		if ee.Err != nil {
+			msg = ee.Err.Error()
 		}
-		return ee.Code
+	case errors.Is(err, docker.ErrNotUsable):
+		code, msg = plan.CodeNotConfigured, "Error: "+msg
+	default:
+		msg = "Error: " + msg
 	}
-	if errors.Is(err, docker.ErrNotUsable) {
-		fmt.Fprintln(stderr, "Error:", err)
-		return plan.CodeNotConfigured
+	if msg == "" {
+		return code // already reported, as JSON or text
 	}
-	fmt.Fprintln(stderr, "Error:", err)
-	return plan.CodeError
+	if asJSON, _ := root.PersistentFlags().GetBool("json"); asJSON {
+		// Agents read stdout: an error is JSON there too.
+		text := strings.TrimPrefix(msg, "Error: ")
+		_ = json.NewEncoder(stdout).Encode(map[string]any{"ok": false, "code": code, "error": text})
+		return code
+	}
+	fmt.Fprintln(stderr, msg)
+	return code
 }

@@ -86,8 +86,11 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 					if r, ok := recipes.LookupFast(c.Keyword); ok && r.Checks != nil {
 						checks = r.Checks(x, n, c)
 					}
-				} else if r, ok := recipes.Lookup(c.Keyword); ok && r.Checks != nil {
-					checks = r.Checks(x, n, c)
+				} else {
+					checks = recipes.VersionCheck(x, n, c)
+					if r, ok := recipes.Lookup(c.Keyword); ok && r.Checks != nil {
+						checks = append(checks, r.Checks(x, n, c)...)
+					}
 				}
 				for _, ch := range checks {
 					run(n.Name, c.Keyword, ch.Name, ch.Run, ch.Timeout)

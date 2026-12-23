@@ -112,6 +112,22 @@ func Run(ctx context.Context, args ...string) (string, error) {
 	return out.String(), nil
 }
 
+// Usable reports ErrNotUsable when the docker CLI is missing, this user
+// may not use it, or no daemon answers.
+func Usable(ctx context.Context) error {
+	var out, errb bytes.Buffer
+	cmd := exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}")
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(errb.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%w: %s", ErrNotUsable, msg)
+	}
+	return nil
+}
+
 // Interactive runs docker attached to this terminal and returns its exit code.
 func Interactive(args ...string) (int, error) {
 	cmd := exec.Command("docker", args...)

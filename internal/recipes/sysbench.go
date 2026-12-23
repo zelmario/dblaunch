@@ -112,40 +112,13 @@ func sysbenchChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 
 // ---- Percona XtraBackup ----
 
-// xtrabackupPackage returns the unpinned XtraBackup package and Percona
-// repository that match a MySQL server series, for pxb without a version
-// next to a server: the backup tool must match the server it copies.
-func xtrabackupPackage(series string) (repo, pkg string) {
-	switch {
-	case strings.HasPrefix(series, "5.7"):
-		return "pxb-24", "percona-xtrabackup-24"
-	case strings.HasPrefix(series, "8.0"):
-		return "pxb-80", "percona-xtrabackup-80"
-	case strings.HasPrefix(series, "8.4"):
-		return "pxb-84-lts", "percona-xtrabackup-84"
-	case strings.HasPrefix(series, "9.7"):
-		return "pxb-97-lts", "percona-xtrabackup-97"
-	}
-	return "", ""
-}
-
 func xtrabackupImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, error) {
 	r := c.Release
 	if r == nil {
 		return images.Install{}, fmt.Errorf("%s: no release resolved", c.Keyword)
 	}
-	if srv := componentOf(n, isMySQLServer); srv != nil && srv.Release != nil && (c.Spec == "" || c.Spec == "latest") {
-		// PXC 8.0+ keeps its SST copy of XtraBackup in /usr/bin/pxc_extra,
-		// off the PATH, so pxb installs the series package as with PS.
-		if repoName, pkg := xtrabackupPackage(srv.Release.Series); pkg != "" && majorMinor(r.Series) != majorMinor(srv.Release.Series) {
-			repos := perconaDeps(r.Repo, repoName)
-			if len(repos) < 2 {
-				return images.Install{}, fmt.Errorf("pxb: no repository for %s", repoName)
-			}
-			// perconaDeps adds telemetry first; the pxb repository follows.
-			return images.Install{Repo: repos[1], Repos: repos[:1], Packages: []string{pkg}}, nil
-		}
-	}
+	// An unpinned pxb next to a server was resolved by the plan to the
+	// server's series (pxb 2.4 for 5.7, 8.4 for 8.4): the exact build.
 	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: r.Packages}, nil
 }
 

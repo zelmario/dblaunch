@@ -31,6 +31,12 @@ func TestBuildExitCodes(t *testing.T) {
 		{"psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,primary=node0", false, CodeOK, ""},
 		{"pxc node1 pxc,master=node0 node1 pxc,master=node0,galera", false, CodeError, "pxc is given twice"},
 		{"k3d k8s-pg k8s-pg,standby", false, CodeOK, ""},
+		{"pg:17 node1 pg:16,master=node0", false, CodeUnknownOption, "needs the same major"},
+		{"ppg:17 patroni node1 ppg:16 patroni:master=node0", false, CodeUnknownOption, "needs the same major"},
+		{"pg:16 node1 pg:17,master=node0,wal=logical", false, CodeOK, ""},
+		{"pg:17 node1 pg:16,master=node0", true, CodeUnknownOption, "needs the same major"},
+		{"pg:17 repmgr:5.5", false, CodeUnknownVersion, "repmgr takes no version"},
+		{"pg:17 node1 pgbouncer:1.26.2,node0", false, CodeOK, ""},
 	}
 	for _, c := range cases {
 		_, errs := Build(strings.Fields(c.args), Options{Fast: c.fast})
@@ -114,5 +120,16 @@ func TestFastFallsBackToOSNodes(t *testing.T) {
 		if n.Provider != want[i] {
 			t.Errorf("%s: provider %s, want %s", n.Name, n.Provider, want[i])
 		}
+	}
+}
+
+func TestPgbouncerVersion(t *testing.T) {
+	p, errs := Build(strings.Fields("pg:17 node1 pgbouncer:1.26.2,node0"), Options{})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	c := p.Nodes[1].Components[0]
+	if c.Spec != "1.26.2" || len(c.Nodes) != 1 || c.Nodes[0] != "node0" {
+		t.Errorf("spec %q nodes %v", c.Spec, c.Nodes)
 	}
 }

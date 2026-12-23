@@ -61,3 +61,6 @@ el9-orchestrator      | os:el9 ps:8.0 node1 os:el9 ps:8.0,master=node0 node2 os:
 ldap-native-psmdb80-rs | ldap node1 ldap-master:node0,native psmdb:8.0,replica-set=rs0 node2 ldap-master:node0,native psmdb:8.0,replica-set=rs0,master=node1 node3 ldap-master:node0,native psmdb:8.0,replica-set=rs0,master=node1
 ldap-native-psmdb60    | ldap node1 ldap-master:node0,native psmdb:6.0
 ldap-native-jammy-70   | ldap node1 os:jammy ldap-master:node0,native psmdb:7.0,replica-set=rs0 node2 os:jammy ldap-master:node0,native psmdb:7.0,replica-set=rs0,master=node1
+pinned-pg-tools-el8    | ppg:17.5 patroni:4.0.6 pgbackrest:2.55.0 node1 ppg:17.5,master=node0 patroni:4.0.6,master=node0 pgbackrest:2.55.0 node2 pgbouncer:1.26.1,node0
+pinned-patroni-el9     | os:el9 ppg:17 patroni:4.0.6 pgbackrest:2.57.0 node1 os:el9 ppg:17,master=node0 patroni:4.0.6,master=node0 pgbackrest:2.57.0
+pinned-barman-patroni-jammy | os:jammy ppg:17 patroni:4.0.6 node1 os:jammy barman:3.13.1,source=node0

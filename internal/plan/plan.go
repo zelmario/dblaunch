@@ -32,11 +32,14 @@ type Plan struct {
 
 // Node is one container (or one k3d cluster).
 type Node struct {
-	Name       string       `json:"name"`
-	Index      int          `json:"index"`
-	OS         string       `json:"os,omitempty"`
-	Provider   string       `json:"provider"`
-	Expose     []string     `json:"expose,omitempty"`
+	Name     string   `json:"name"`
+	Index    int      `json:"index"`
+	OS       string   `json:"os,omitempty"`
+	Provider string   `json:"provider"`
+	Expose   []string `json:"expose,omitempty"`
+	// Image is the vendor image of an image node, filled by the commands
+	// that know the default tags (plan, deploy).
+	Image      string       `json:"image,omitempty"`
 	Components []*Component `json:"components"`
 }
 
@@ -139,9 +142,70 @@ func Build(args []string, o Options) (*Plan, *Errors) {
 		resolveVersions(p, o, errs)
 	}
 	if errs.Empty() {
+		checkPGMajors(p, errs)
+	}
+	if errs.Empty() {
 		return p, nil
 	}
 	return p, errs
+}
+
+// checkPGMajors rejects a physical PostgreSQL replica of another major
+// than its source: streaming replication copies the data files, which
+// only one major reads. Logical replication (wal=logical) crosses majors.
+func checkPGMajors(p *Plan, errs *Errors) {
+	pgOf := func(n *Node) *Component {
+		for _, c := range n.Components {
+			if c.Keyword == "postgresql" || c.Keyword == "percona-postgresql" {
+				return c
+			}
+		}
+		return nil
+	}
+	major := func(c *Component) string {
+		if c.Release != nil && c.Release.Series != "" {
+			return c.Release.Series
+		}
+		v, _, _ := strings.Cut(c.Spec, ".")
+		if v == "9" || v == "8" { // 9.6, 8.4: two parts before PostgreSQL 10
+			parts := strings.SplitN(c.Spec, ".", 3)
+			if len(parts) > 1 {
+				v += "." + parts[1]
+			}
+		}
+		return v
+	}
+	byName := map[string]*Node{}
+	for _, n := range p.Nodes {
+		byName[n.Name] = n
+		for _, c := range n.Components {
+			if c.Keyword == "repmgr" && c.Spec != "" && c.Spec != "latest" {
+				errs.add(CodeUnknownVersion, n.Name+": repmgr takes no version: its package is built for each PostgreSQL major, and dbLaunch installs the one for this node's PostgreSQL",
+					"Leave the version out: repmgr")
+			}
+		}
+	}
+	for _, n := range p.Nodes {
+		pg := pgOf(n)
+		if pg == nil || pg.Get("wal") == "logical" {
+			continue
+		}
+		src := pg.Get("master")
+		for _, c := range n.Components {
+			if c.Keyword == "patroni" && c.Get("master") != "" {
+				src = c.Get("master")
+			}
+		}
+		if src == "" || byName[src] == nil || pgOf(byName[src]) == nil {
+			continue
+		}
+		have, want := major(pg), major(pgOf(byName[src]))
+		if have == "" || want == "" || have == "latest" || want == "latest" || have == want {
+			continue
+		}
+		errs.add(CodeUnknownOption, fmt.Sprintf("%s: PostgreSQL %s cannot stream from %s, which runs PostgreSQL %s: a physical replica needs the same major", n.Name, have, src, want),
+			fmt.Sprintf("Give %s PostgreSQL %s, or add wal=logical for logical replication across majors", n.Name, want))
+	}
 }
 
 func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node {
@@ -283,6 +347,13 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 			}
 			rest = strings.Join(parts, ",")
 		}
+		if kw.Name == "pgbouncer" {
+			// pgbouncer:1.26.2,node1,node2: a version may come before the
+			// node list, which anydbver's syntax has no room for.
+			if first, more, _ := strings.Cut(rest, ","); first == "latest" || first != "" && first[0] >= '0' && first[0] <= '9' {
+				c.Spec, rest = first, more
+			}
+		}
 		c.Nodes, c.Refs = parseNodeList(node, kw.Name, rest, defined, keep, errs)
 		return c
 	}
@@ -417,12 +488,52 @@ func parseNodeList(node, kw, rest string, defined map[int]bool, keep bool, errs 
 	return nodes, refs
 }
 
+// xtrabackupSeries returns the XtraBackup series that matches the MySQL
+// server of a node, or "" when the node has none.
+func xtrabackupSeries(n *Node) string {
+	for _, c := range n.Components {
+		switch c.Keyword {
+		case "percona-server", "mysql", "percona-xtradb-cluster":
+		default:
+			continue
+		}
+		if c.Release == nil {
+			return ""
+		}
+		switch v := c.Release.Series; {
+		case strings.HasPrefix(v, "5.7"):
+			return "2.4"
+		case strings.HasPrefix(v, "8.0"), strings.HasPrefix(v, "8.4"), strings.HasPrefix(v, "9.7"):
+			return v[:3]
+		}
+		return ""
+	}
+	return ""
+}
+
+// pinnedTools are products whose versions joined the catalogue after the
+// first releases: with an older catalogue, a version asked for must fail
+// rather than install whatever build is newest.
+var pinnedTools = map[string]bool{"patroni": true, "pgbackrest": true, "pgbouncer": true, "barman": true}
+
 func resolveVersions(p *Plan, o Options, errs *Errors) {
 	for _, n := range p.Nodes {
 		if n.Provider != ProviderOS {
 			continue
 		}
+		// XtraBackup last: unpinned, it follows the server of its node.
+		comps := make([]*Component, 0, len(n.Components))
 		for _, c := range n.Components {
+			if c.Keyword != "percona-xtrabackup" {
+				comps = append(comps, c)
+			}
+		}
+		for _, c := range n.Components {
+			if c.Keyword == "percona-xtrabackup" {
+				comps = append(comps, c)
+			}
+		}
+		for _, c := range comps {
 			kw, _ := keywords.Lookup(c.Keyword)
 			if !kw.Product {
 				continue
@@ -431,8 +542,19 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 			if spec == "latest" {
 				spec = ""
 			}
+			if c.Keyword == "percona-xtrabackup" && spec == "" {
+				// The backup tool must match the server it copies: the
+				// summary then shows the build that is installed.
+				spec = xtrabackupSeries(n)
+			}
 			r, err := o.Catalog.Resolve(c.Keyword, spec, n.OS, o.Arch)
 			if errors.Is(err, catalog.ErrUnknownProduct) {
+				if spec != "" && pinnedTools[c.Keyword] {
+					// An older catalogue: installing the newest build
+					// would ignore the version asked for.
+					errs.add(CodeUnknownVersion, n.Name+": this version catalogue has no "+c.Keyword+" versions, so "+c.Keyword+":"+spec+" cannot be pinned",
+						"Run dblaunch update, or leave the version out")
+				}
 				// Not in the catalogue yet: its recipe picks the version.
 				continue
 			}

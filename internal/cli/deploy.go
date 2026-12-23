@@ -12,6 +12,7 @@ import (
 
 	"fmt"
 	"github.com/zelmario/dblaunch/internal/deploy"
+	"github.com/zelmario/dblaunch/internal/docker"
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/state"
 	"strings"
@@ -99,6 +100,16 @@ func planCmd(g *globals) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			for _, n := range p.Nodes {
+				n.Image = deploy.NodeImage(n, defaultTag)
+			}
+			if err := deploy.Preflight(cmd.Context(), p, defaultTag); err != nil {
+				if g.json {
+					_ = g.printJSON(map[string]any{"problems": []map[string]any{{"code": plan.CodeUnknownVersion, "message": err.Error()}}})
+					return &ExitError{Code: plan.CodeUnknownVersion, Err: fmt.Errorf("")}
+				}
+				return &ExitError{Code: plan.CodeUnknownVersion, Err: err}
+			}
 			if g.json {
 				return g.printJSON(p)
 			}
@@ -118,6 +129,9 @@ func printPlan(g *globals, p *plan.Plan) {
 		where := n.Provider
 		if n.OS != "" {
 			where += " " + n.OS
+		}
+		if n.Image != "" {
+			where += " " + n.Image
 		}
 		fmt.Fprintf(w, "%s (%s)\n", n.Name, where)
 		for _, c := range n.Components {
@@ -263,6 +277,9 @@ func usesKeyword(args []string, kw string) bool {
 }
 
 func runDeploy(g *globals, p *plan.Plan, keep bool) error {
+	if err := docker.Usable(context.Background()); err != nil {
+		return &ExitError{Code: plan.CodeNotConfigured, Err: fmt.Errorf("Error: %v", err)}
+	}
 	var mu sync.Mutex
 	var prog *progress
 	if !g.json {
@@ -290,7 +307,20 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 	if prog != nil {
 		prog.Close()
 	}
+	created := keep
 	if res != nil {
+		for _, r := range res.Steps {
+			if strings.HasSuffix(r.Step, "/create") && (r.Status == engine.Succeeded || r.Status == engine.Failed) {
+				created = true
+			}
+		}
+		if !created {
+			// Nothing was created: a record would make info show nodes
+			// that never existed. The namespace may have been cleaned.
+			_ = state.Remove(dataDir(), g.scope())
+		}
+	}
+	if res != nil && created {
 		cmd := append([]string{"dblaunch"}, os.Args[1:]...)
 		if serr := state.Save(dataDir(), g.scope(), &state.Namespace{User: g.scope().User, Namespace: g.scope().Namespace,
 			Deployed: time.Now().UTC(), Command: cmd, Plan: full}); serr != nil {

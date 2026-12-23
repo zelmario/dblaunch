@@ -69,7 +69,8 @@ func pgbouncerImage(n *plan.Node, c *plan.Component, o images.OS) (images.Instal
 	if err != nil {
 		return images.Install{}, err
 	}
-	return images.Install{Repo: repo, Packages: []string{"percona-pgbouncer"},
+	pkgs, repos := toolInstall(c, "percona-pgbouncer")
+	return images.Install{Repo: repo, Repos: repos, Packages: pkgs,
 		Post: []string{"for u in pgbouncer percona-pgbouncer.socket percona-pgbouncer; do systemctl disable $u 2>/dev/null || true; done"}}, nil
 }
 

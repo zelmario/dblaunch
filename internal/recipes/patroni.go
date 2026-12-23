@@ -54,13 +54,40 @@ func patroniImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install,
 	if err != nil {
 		return images.Install{}, err
 	}
-	pkgs := []string{"percona-patroni", "etcd"}
+	pkgs, repos := toolInstall(c, "percona-patroni")
 	if o.Family == images.FamilyDebian {
-		pkgs = []string{"percona-patroni", "etcd-server", "etcd-client"}
+		pkgs = append(pkgs, "etcd-server", "etcd-client")
+	} else {
+		pkgs = append(pkgs, "etcd")
 	}
-	return images.Install{Repo: repo, Packages: pkgs,
-		Post: []string{disableUnits("etcd", "patroni")}}, nil
+	post := []string{disableUnits("etcd", "patroni")}
+	if o.Family == images.FamilyEL {
+		post = append(post, patroniPythonFix)
+	}
+	// Older builds need python3-click and others from EPEL on EL9.
+	return images.Install{Repo: repo, Repos: repos, Packages: pkgs, Post: post, EPEL: o.Family == images.FamilyEL}, nil
 }
+
+// patroniPythonFix makes an older Patroni build run on EL. Percona rebuilt
+// several python3-* packages for Python 3.12 under the same names, so
+// Patroni 4.0 (built for the OS's Python 3.6 on EL8) installs the new
+// builds and fails ("The 'ydiff<1.5' distribution was not found"). Its
+// package also does not require the etcd client it needs ("Available
+// implementations: kubernetes"). Each python3-* dependency built for
+// another Python is replaced with the newest build that has files for
+// Patroni's Python, and python3-etcd is installed when missing. The image
+// fails if patroni still does not run.
+const patroniPythonFix = `PY=$(sed -n '1s/^#!//p' /usr/bin/patroni | cut -d' ' -f1); ` +
+	`PV=$($PY -c 'import sys; print("python%d.%d" % sys.version_info[:2])'); ` +
+	`for p in $(rpm -q --requires percona-patroni | grep -o '^python3-[A-Za-z0-9_.-]*' | sort -u); do ` +
+	`rpm -q $p >/dev/null 2>&1 || continue; rpm -ql $p | grep -q "/$PV/" && continue; rpm -ql $p | grep -q '/python3[.][0-9]*/' || continue; ` +
+	`s=${p#python3-}; ` +
+	`for v in $(dnf -q list --showduplicates $p 2>/dev/null | awk -v p="$p." 'index($1, p) == 1 {print $2}' | sort -urV); do ` +
+	`dnf -q repoquery -l "$p-$v" 2>/dev/null | grep -q "/$PV/" || continue; ` +
+	`if rpm -q $s >/dev/null 2>&1; then dnf -y -q downgrade "$p-$v" "$s-$v" >/dev/null 2>&1 && break; fi; ` +
+	`dnf -y -q downgrade "$p-$v" >/dev/null 2>&1 && break; done; done; ` +
+	`$PY -c 'import etcd' 2>/dev/null || dnf -y -q install python3-etcd >/dev/null 2>&1 || true; ` +
+	`patroni --version || { echo "patroni does not run: a Python dependency of this build is missing" >&2; exit 1; }`
 
 // patroniCluster returns the root node of a node's Patroni cluster and
 // its members in node order.
@@ -419,10 +446,42 @@ func patroniVerify(ctx context.Context, x *Ctx, node, root string, size int) err
 	if len(ms) != size {
 		return fmt.Errorf("patronictl list shows %d members, want %d", len(ms), size)
 	}
-	if node == root {
+	// After a failover the leader is another node than the one the plan
+	// started the cluster on: a replica streams from the current leader.
+	leader := patroniLeaderOf(ms)
+	if leader == "" {
+		return fmt.Errorf("patronictl list shows no leader")
+	}
+	if node == leader {
 		return nil
 	}
-	return pgVerifyStreaming(ctx, x, node, root)
+	if x.Node(leader) == nil {
+		return fmt.Errorf("the Patroni leader %s is not a node of this deploy", leader)
+	}
+	return pgVerifyStreaming(ctx, x, node, leader)
+}
+
+// patroniLeaderOf returns the member that leads the cluster, primary or
+// standby leader.
+func patroniLeaderOf(ms []patroniMember) string {
+	for _, m := range ms {
+		if m.Role == "Leader" || m.Role == "Standby Leader" {
+			return m.Member
+		}
+	}
+	return ""
+}
+
+// patroniLeader asks the Patroni of node which member leads its cluster.
+func patroniLeader(ctx context.Context, x *Ctx, node string) (string, error) {
+	ms, err := patroniList(ctx, x, node)
+	if err != nil {
+		return "", err
+	}
+	if l := patroniLeaderOf(ms); l != "" {
+		return l, nil
+	}
+	return "", fmt.Errorf("patronictl list shows no leader")
 }
 
 func patroniChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {

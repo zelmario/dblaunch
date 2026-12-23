@@ -51,7 +51,8 @@ func barmanImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, 
 	case pg.Keyword == "percona-postgresql":
 		client = "percona-postgresql" + maj
 	}
-	in := images.Install{Repo: pg.Release.Repo, Packages: []string{"barman", "barman-cli", "file", client}, EPEL: true,
+	pkgs, repos := toolInstall(c, "barman", "barman-cli")
+	in := images.Install{Repo: pg.Release.Repo, Repos: repos, Packages: append(pkgs, "file", client), EPEL: true,
 		Post: []string{"mkdir -p /etc/barman.d"}}
 	if o.Family == images.FamilyDebian {
 		in.EPEL = false
@@ -151,8 +152,13 @@ runuser -u barman -- barman show-server %[2]s | awk '$1=="incoming_wals_director
 				return err
 			}
 			archive := fmt.Sprintf("rsync -a %%p barman@%s:%s/%%f", n.Name, incoming)
+			restart := `systemctl restart "$SVC"`
+			if sn := x.Node(src); sn != nil && hasKeyword(sn, "patroni") {
+				// Patroni runs PostgreSQL there, not its systemd unit.
+				restart = "patronictl -c /etc/patroni/patroni.yml restart " + shellQuote(patroniComponent(sn).Get("cluster")) + " " + shellQuote(src) + " --force >/dev/null"
+			}
 			_, err = x.Exec(ctx, src, pgEnv(maj)+psql(fmt.Sprintf("ALTER SYSTEM SET archive_mode = on;\nALTER SYSTEM SET archive_command = %s;", sqlString(archive)))+
-				`systemctl restart "$SVC"
+				restart+`
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
 `)
 			return err

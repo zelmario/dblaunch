@@ -100,6 +100,8 @@ The generator reads dnf metadata (`repodata/repomd.xml`, then the `primary.xml` 
 | `percona-haproxy` | `pdpxc-97-lts`, `pdpxc-84-lts`, `pdpxc-8.0` | same | `percona-haproxy` |
 | `percona-search-mongodb` | `ps4m` | same | `percona-search-mongodb` |
 | `sysbench` | `sysbench`, then `percona` for 0.5 | same, without `percona` | `sysbench` |
+| `patroni`, `pgbackrest`, `pgbouncer` | `ppg-19` down to `ppg-11` | same | `percona-patroni`, `percona-pgbackrest`, `percona-pgbouncer` |
+| `barman` | PGDG `common` | PGDG and its archive | `barman` (with `barman-cli`, `python3-barman`) |
 
 How a release is assembled:
 
