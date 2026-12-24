@@ -14,6 +14,10 @@ BIN=dblaunch; NS=corpus
 while getopts b:n: o; do case $o in b) BIN=$OPTARG ;; n) NS=$OPTARG ;; *) exit 2 ;; esac; done
 shift $((OPTIND - 1)); FILTER=${1:-}
 CORPUS=${CORPUS:-$(dirname "$0")/../../internal/corpus/corpus.txt}
+CORPUS=$(realpath "$CORPUS")
+case $BIN in */*) BIN=$(realpath "$BIN") ;; esac
+# Entries name files next to the corpus: opts-file=files/pg-opts.conf.
+cd "$(dirname "$CORPUS")" || exit 2
 LOGS=${TMPDIR:-/tmp}/dblaunch-corpus-$NS; mkdir -p "$LOGS"
 MIN_FREE_GB=${MIN_FREE_GB:-40}
 DROOT=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)

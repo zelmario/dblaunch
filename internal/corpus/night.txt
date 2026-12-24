@@ -24,32 +24,32 @@ el9-pxc80-proxysql    | os:el9 pxc:8.0 node1 os:el9 pxc:8.0,master=node0,galera 
 el9-psmdb-pbm-minio   | minio:docker-image node1 os:el9 psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup node3 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
 el9-pg-pgbackrest-minio | minio:docker-image node1 os:el9 pg:17 pgbackrest:s3=node0 node2 os:el9 pg:17,master=node1 pgbackrest:s3=node0
 el9-mysql84-gr        | os:el9 mysql:8.4,group-replication node1 os:el9 mysql:8.4,group-replication,master=node0 node2 os:el9 mysql:8.4,group-replication,master=node0
-el9-pmm-all           | pmm:3.7.0,docker-image,port=12443 node1 os:el9 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el9 pg:17 pmm-client:3.7.0-7,server=node0:8443 node3 os:el9 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443
+el9-pmm-all           | pmm:3.7.0,docker-image,port=13443 node1 os:el9 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el9 pg:17 pmm-client:3.7.0-7,server=node0:8443 node3 os:el9 psmdb:8.0,replica-set=rs0 pmm-client:3.7.0-7,server=node0:8443
 
 # el10
 el10-pxc84            | os:el10 pxc:8.4 node1 os:el10 pxc:8.4,master=node0,galera node2 os:el10 pxc:8.4,master=node0,galera
 el10-patroni          | os:el10 ppg:17 patroni node1 os:el10 ppg:17,master=node0 patroni:master=node0 node2 os:el10 ppg:17,master=node0 patroni:master=node0
-el10-pmm              | pmm:3.7.0,docker-image,port=12443 node1 os:el10 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el10 psmdb:8.0 pmm-client:3.7.0-7,server=node0:8443
+el10-pmm              | pmm:3.7.0,docker-image,port=13443 node1 os:el10 ps:8.4 pmm-client:3.7.0-7,server=node0:8443 node2 os:el10 psmdb:8.0 pmm-client:3.7.0-7,server=node0:8443
 
 # Debian family: backup and monitoring
 noble-psmdb-pbm-minio | minio:docker-image node1 os:noble psmdb:8.0,replica-set=rs0 pbm:latest,s3=node0/backup node2 os:noble psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
 noble-pg-pgbackrest   | minio:docker-image node1 os:noble pg:17 pgbackrest:s3=node0 node2 os:noble pg:17,master=node1 pgbackrest:s3=node0
-jammy-pmm-all         | pmm,docker-image,port=12443 node1 os:jammy ps:8.4 pmm-client,server=node0:8443 node2 os:jammy pg:17 pmm-client,server=node0:8443 node3 os:jammy psmdb:8.0,replica-set=rs0 pmm-client,server=node0:8443
+jammy-pmm-all         | pmm,docker-image,port=13443 node1 os:jammy ps:8.4 pmm-client,server=node0:8443 node2 os:jammy pg:17 pmm-client,server=node0:8443 node3 os:jammy psmdb:8.0,replica-set=rs0 pmm-client,server=node0:8443
 bookworm-patroni      | os:bookworm ppg:17 patroni node1 os:bookworm ppg:17,master=node0 patroni:master=node0 node2 os:bookworm ppg:17,master=node0 patroni:master=node0
 bookworm-mysql84-gr   | os:bookworm mysql:8.4,group-replication node1 os:bookworm mysql:8.4,group-replication,master=node0 node2 os:bookworm mysql:8.4,group-replication,master=node0
-bookworm-pmm          | pmm,docker-image,port=12443 node1 os:bookworm ps:8.4 pmm-client,server=node0:8443 node2 os:bookworm psmdb:8.0 pmm-client,server=node0:8443
+bookworm-pmm          | pmm,docker-image,port=13443 node1 os:bookworm ps:8.4 pmm-client,server=node0:8443 node2 os:bookworm psmdb:8.0 pmm-client,server=node0:8443
 
 # PMM 2
-pmm2-ps-psmdb         | pmm:2,docker-image,port=12443 node1 ps:8.0 pmm-client:2,server=node0:443 node2 psmdb:6.0,replica-set=rs0 pmm-client:2,server=node0:443
-pmm2-pg               | pmm:2,docker-image,port=12443 node1 pg:16 pmm-client:2,server=node0:443
+pmm2-ps-psmdb         | pmm:2,docker-image,port=13443 node1 ps:8.0 pmm-client:2,server=node0:443 node2 psmdb:6.0,replica-set=rs0 pmm-client:2,server=node0:443
+pmm2-pg               | pmm:2,docker-image,port=13443 node1 pg:16 pmm-client:2,server=node0:443
 
 # PMM 3 latest, without a pinned version
 pmm-latest-mixed      | pmm,docker-image node1 ps pmm-client:server=node0 node2 pg pmm-client:server=node0 node3 psmdb,replica-set=rs0 pmm-client:server=node0 node4 psmdb,replica-set=rs0,master=node3 pmm-client:server=node0
 
 # Big topologies
-psmdb-sharded-pbm-pmm | minio:docker-image node1 pmm:3.7.0,docker-image,port=12443 node2 psmdb:8.0,replica-set=rs0,role=shard pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node3 psmdb:8.0,replica-set=rs0,role=shard,master=node2 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node4 psmdb:8.0,replica-set=cfg0,role=cfg pbm:latest,s3=node0/backup node5 psmdb:8.0 mongos-cfg:cfg0/node4 mongos-shard:rs0/node2,node3
-pxc-full-stack        | pmm:3.7.0,docker-image,port=12443 node1 pxc:8.0,clustercheck pxb pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node3 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node4 percona-proxysql:master=node1 node5 haproxy-galera:node1,node2,node3
-pg-full-stack         | minio:docker-image node1 pmm:3.7.0,docker-image,port=12443 node2 ppg:17 patroni pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node3 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node4 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node5 haproxy-patroni:node2,node3,node4 node6 pgbouncer:node5
+psmdb-sharded-pbm-pmm | minio:docker-image node1 pmm:3.7.0,docker-image,port=13443 node2 psmdb:8.0,replica-set=rs0,role=shard pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node3 psmdb:8.0,replica-set=rs0,role=shard,master=node2 pbm:latest,s3=node0/backup pmm-client:3.7.0-7,server=node1:8443 node4 psmdb:8.0,replica-set=cfg0,role=cfg pbm:latest,s3=node0/backup node5 psmdb:8.0 mongos-cfg:cfg0/node4 mongos-shard:rs0/node2,node3
+pxc-full-stack        | pmm:3.7.0,docker-image,port=13443 node1 pxc:8.0,clustercheck pxb pmm-client:3.7.0-7,server=node0:8443 node2 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node3 pxc:8.0,master=node1,galera,clustercheck pmm-client:3.7.0-7,server=node0:8443 node4 percona-proxysql:master=node1 node5 haproxy-galera:node1,node2,node3
+pg-full-stack         | minio:docker-image node1 pmm:3.7.0,docker-image,port=13443 node2 ppg:17 patroni pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node3 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node4 ppg:17,master=node2 patroni:master=node2 pgbackrest:s3=node0 pmm-client:3.7.0-7,server=node1:8443 node5 haproxy-patroni:node2,node3,node4 node6 pgbouncer:node5
 
 # Other technologies on more OSes
 el9-valkey-sentinel   | valkey:latest,docker-image node1 valkey:latest,docker-image,master=node0 node2 valkey:latest,docker-image,master=node0,sentinel node3 valkey:latest,docker-image,master=node0,sentinel
@@ -64,3 +64,16 @@ ldap-native-jammy-70   | ldap node1 os:jammy ldap-master:node0,native psmdb:7.0,
 pinned-pg-tools-el8    | ppg:17.5 patroni:4.0.6 pgbackrest:2.55.0 node1 ppg:17.5,master=node0 patroni:4.0.6,master=node0 pgbackrest:2.55.0 node2 pgbouncer:1.26.1,node0
 pinned-patroni-el9     | os:el9 ppg:17 patroni:4.0.6 pgbackrest:2.57.0 node1 os:el9 ppg:17,master=node0 patroni:4.0.6,master=node0 pgbackrest:2.57.0
 pinned-barman-patroni-jammy | os:jammy ppg:17 patroni:4.0.6 node1 os:jammy barman:3.13.1,source=node0
+
+# PostgreSQL topologies testers reported broken on 0.3.8
+pg-cascade          | pg:17 node1 pg:17,master=node0 node2 pg:17,master=node1
+ppg-cascade-jammy   | os:jammy ppg:17 node1 os:jammy ppg:17,master=node0 node2 os:jammy ppg:17,master=node1
+pg-cascade-fast     | --fast pg:17 node1 pg:17,master=node0 node2 pg:17,master=node1
+pg-logical-16-17    | pg:16,wal=logical node1 pg:17,master=node0,wal=logical,logical-db=postgres
+pg-logical-docs     | pg:17,wal=logical node1 pg:17,master=node0,logical-db=postgres
+pg-logical-fast     | --fast pg:16,wal=logical node1 pg:17,master=node0,wal=logical
+patroni-logical-user | pg:17,wal=logical,user=app patroni node1 pg:17,wal=logical,user=app,master=node0 patroni:master=node0
+pg-opts-file        | pg:17,opts-file=files/pg-opts.conf node1 pg:17,master=node0,opts-file=files/pg-opts.conf
+ppg-opts-file-jammy | os:jammy ppg:17,opts-file=files/pg-opts.conf
+patroni-opts-file   | ppg:17,opts-file=files/pg-opts.conf patroni node1 ppg:17,master=node0,opts-file=files/pg-opts.conf patroni:master=node0
+pg-version-option   | pg,version=16.4 node1 ppg,version=17.5,master=node0,wal=logical

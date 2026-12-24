@@ -1,0 +1,23 @@
+# What plan must answer, the way a user types it: the exit code, and a
+# text its output must contain (the version installed, or the error).
+# Bugs testers found go here, so they stay fixed.
+#   tools/corpus/plan.sh -b dblaunch
+# Format: <exit code> | <expected text> | <plan arguments>
+0 | postgresql 16.4      | pg,version=16.4
+0 | postgresql 16.4      | pg:16.4
+7 | two versions         | pg:17,version=16
+0 | patroni 4.0.6        | ppg:17 patroni:4.0.6
+0 | pgbackrest 2.55.0    | ppg:17 pgbackrest:2.55.0
+0 | barman 3.13           | pg:17 node1 barman:3.13.0,source=node0
+0 | pgbouncer 1.26.2     | pg:17 node1 pgbouncer:1.26.2,node0
+7 | repmgr takes no version | pg:17 repmgr:5.5
+8 | needs the same major | pg:17 node1 pg:16,master=node0
+8 | needs the same major | ppg:17 patroni node1 ppg:16 patroni:master=node0
+8 | needs the same major | ppg:17 patroni node1 ppg:16,wal=logical patroni:master=node0
+8 | needs the same major | --fast pg:17 node1 pg:16,master=node0
+0 |                      | pg:16,wal=logical node1 pg:17,master=node0,wal=logical
+0 |                      | pg:17 node1 pg:17,master=node0 node2 pg:17,master=node1
+7 | does not exist       | k3d k8s-pg:9.9.9
+7 | does not exist       | --fast ps:9.9.99
+0 | percona-xtrabackup 2.4 | os:el7 ps:5.7 pxb
+0 | (image percona/percona-server:8.4) | --fast ps:8.4
