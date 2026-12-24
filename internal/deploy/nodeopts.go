@@ -47,6 +47,13 @@ func applyImageOptions(sp *node.Spec, c *plan.Component) error {
 		if err != nil {
 			return fmt.Errorf("%s: args=%s: %w", c.Keyword, a, err)
 		}
+		if len(sp.Cmd) > 0 && sp.Cmd[0] == "-c" {
+			// dbLaunch's own sh -c script runs the server with "$@": the
+			// word after the script is $0, the args follow.
+			if len(sp.Cmd) == 2 {
+				sp.Cmd = append(sp.Cmd, "dblaunch-entrypoint")
+			}
+		}
 		sp.Cmd = append(sp.Cmd, words...)
 	}
 	if f := c.Get("entrypoint"); f != "" {

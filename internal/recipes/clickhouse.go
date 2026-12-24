@@ -194,7 +194,7 @@ func chFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []string
 	// The image's own user setup would add a second password to default.
 	env = []string{"CLICKHOUSE_SKIP_USER_SETUP=1"}
 	args = []string{"--ulimit", "nofile=262144:262144", "--entrypoint", "/bin/sh"}
-	return env, args, []string{"-c", "set -e\n" + chFilesScript(x, n, c) + "exec /entrypoint.sh\n"}
+	return env, args, []string{"-c", "set -e\n" + chFilesScript(x, n, c) + "exec /entrypoint.sh \"$@\"\n"}
 }
 
 func chSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {

@@ -61,7 +61,7 @@ func TestBuildPlan(t *testing.T) {
 	p, errs := Build(strings.Fields(
 		"minio:docker-image node1 os:el9 psmdb:8.0,replica-set=rs0 pbm:s3=node0/backup "+
 			"node2 os:el9 psmdb:8.0,replica-set=rs0,master=node1 pbm:s3=node0/backup "+
-			"node3 pgbouncer:node1,node2 node4 mongos-shard:rs0/node1,node2"), Options{})
+			"node3 mongos-cfg:node1 node4 mongos-shard:rs0/node1,node2"), Options{})
 	if errs != nil {
 		t.Fatal(errs)
 	}
@@ -89,7 +89,11 @@ func TestBuildPlan(t *testing.T) {
 	if r := p.Nodes[2].Components[0].Refs; len(r) != 1 || r[0].Option != "master" || r[0].Node != "node1" {
 		t.Errorf("node2 master ref = %+v", r)
 	}
-	if nl := p.Nodes[3].Components[0].Nodes; strings.Join(nl, ",") != "node1,node2" {
+	pb, errs := Build(strings.Fields("pg:17 node1 pg:17,master=node0 node2 pgbouncer:node0,node1"), Options{})
+	if errs != nil {
+		t.Fatal(errs)
+	}
+	if nl := pb.Nodes[2].Components[0].Nodes; strings.Join(nl, ",") != "node0,node1" {
 		t.Errorf("pgbouncer nodes = %v", nl)
 	}
 	if r := p.Nodes[4].Components[0].Refs; len(r) != 2 || r[0].Extra != "rs0" {
@@ -172,5 +176,105 @@ func TestLogicalDBImpliesLogical(t *testing.T) {
 	p, _ = Build(strings.Fields("pg:17,logical-db=postgres"), Options{})
 	if w := p.Nodes[0].Components[0].Get("wal"); w != "" {
 		t.Errorf("a source with logical-db got wal=%q", w)
+	}
+}
+
+// Tools log in with the server's credentials unless given their own:
+// sysbench on a ps:8.4,password=foo node tried "secret" (0.3.9 review).
+func TestInheritCredentials(t *testing.T) {
+	cases := []struct {
+		args       string
+		node, comp int
+		user, pass string
+	}{
+		{"ps:8.4,password=foo sysbench:oltprw", 0, 1, "root", "foo"},
+		{"ps:8.4,password=foo node1 sysbench:oltprw,mysql=node0", 1, 0, "root", "foo"},
+		{"ps:8.4,password=foo node1 percona-proxysql:master=node0", 1, 0, "root", "foo"},
+		{"ps:8.4,password=foo node1 percona-proxysql:master=node0,password=bar", 1, 0, "root", "bar"},
+		{"pg:17,user=bob,password=x node1 barman:source=node0", 1, 0, "bob", "x"},
+		{"pg:17 node1 barman:source=node0", 1, 0, "postgres", "secret"},
+		{"ps:8.4,password=foo node1 percona-proxysql:master=node0 node2 sysbench:oltprw,mysql=node1,port=6033", 2, 0, "root", "foo"},
+		{"node2 sysbench:oltprw,mysql=node1,port=6033 node1 percona-proxysql:master=node0 node0 ps:8.4,password=foo", 0, 0, "root", "foo"},
+	}
+	for _, tc := range cases {
+		p, errs := Build(strings.Fields(tc.args), Options{})
+		if !errs.Empty() {
+			t.Fatalf("%s: %v", tc.args, errs)
+		}
+		c := p.Nodes[tc.node].Components[tc.comp]
+		if c.Get("user") != tc.user || c.Get("password") != tc.pass {
+			t.Errorf("%s: %s logs in as %s/%s, want %s/%s", tc.args, c.Keyword, c.Get("user"), c.Get("password"), tc.user, tc.pass)
+		}
+	}
+}
+
+// --fast with an option the image does not apply deploys a full OS node;
+// docker-image refuses it.
+func TestImageOptions(t *testing.T) {
+	p, errs := Build(strings.Fields("pg:17,user=bob node1 pg:17,master=node0"), Options{Fast: true})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	if p.Nodes[0].Provider != ProviderOS || p.Nodes[1].Provider != ProviderImage {
+		t.Errorf("providers %s %s, want os image", p.Nodes[0].Provider, p.Nodes[1].Provider)
+	}
+	if _, errs := Build(strings.Fields("pg:17,user=bob,docker-image"), Options{}); errs.Empty() {
+		t.Error("docker-image with user= was accepted")
+	}
+	if _, errs := Build(strings.Fields("pg:17,memory=2g,docker-image"), Options{}); !errs.Empty() {
+		t.Errorf("an image option was refused: %v", errs)
+	}
+}
+
+func TestNodeListOptions(t *testing.T) {
+	p, errs := Build(strings.Fields("pg:17,password=foo node1 pgbouncer:node0,password=foo"), Options{})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	c := p.Nodes[1].Components[0]
+	if c.Get("password") != "foo" || len(c.Nodes) != 1 {
+		t.Errorf("options %v nodes %v", c.Options, c.Nodes)
+	}
+}
+
+// A reference to a node that runs the wrong thing fails in plan, not
+// half way through the deploy (0.3.9 review).
+func TestRefTargets(t *testing.T) {
+	bad := []string{
+		"ps:8.4 pmm-client:server=node1 node1 ps:8.4",
+		"pg:17 node1 percona-proxysql:master=node0",
+		"ps:8.4 node1 nfs-client",
+		"ps:8.4 node1 pg:17 barman:source=node0",
+		"ps:8.4 node1 ps:8.4,kerberos-server=node0",
+		"psmdb:8.0 node1 pgbouncer:node0",
+	}
+	for _, a := range bad {
+		if _, errs := Build(strings.Fields(a), Options{}); errs.Empty() {
+			t.Errorf("accepted: %s", a)
+		}
+	}
+	good := []string{
+		"pmm-server:docker-image node1 ps:8.4 pmm-client:server=node0",
+		"ps:8.4 node1 percona-proxysql:master=node0",
+		"pg:17 node1 barman:source=node0",
+	}
+	for _, a := range good {
+		if _, errs := Build(strings.Fields(a), Options{}); !errs.Empty() {
+			t.Errorf("%s: %v", a, errs)
+		}
+	}
+}
+
+// A PMM 2 server got a PMM 3 client (0.3.9 review).
+func TestPMMClientFollowsServer(t *testing.T) {
+	p, errs := Build(strings.Fields("ps:8.4 pmm-client:server=node1 node1 pmm-server:2.44.0,docker-image"), Options{})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	if s := p.Nodes[0].Components[1].Spec; s != "2" {
+		t.Errorf("pmm-client spec %q, want 2", s)
+	}
+	if _, errs := Build(strings.Fields("ps:8.4 pmm-client:3.5.0,server=node1 node1 pmm-server:2.44.0,docker-image"), Options{}); errs.Empty() {
+		t.Error("a PMM 3 client of a PMM 2 server was accepted")
 	}
 }

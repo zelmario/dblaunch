@@ -89,6 +89,11 @@ until [ "$(c https://127.0.0.1:%[1]s/v1/server/readyz)" = 200 ] || [ "$(c https:
     [ $((SECONDS + 300)) -lt $end ] || end=$((SECONDS + 300))
     [ $end -lt $cap ] || end=$cap
   fi
+  # Grafana that started before PMM's PostgreSQL ("the database system is
+  # starting up") gives up and stays FATAL: supervisord never retries it.
+  for p in grafana pmm-managed qan-api2; do
+    supervisorctl status $p 2>/dev/null | grep -q FATAL && supervisorctl start $p >/dev/null 2>&1 || true
+  done
   [ $SECONDS -lt $end ] || { echo "PMM Server was not ready after $((SECONDS / 60)) minutes"; diag; exit 1; }
   sleep 1
 done
@@ -171,6 +176,7 @@ func pmmService(x *Ctx, n *plan.Node, pass string) (deps []string, add string) {
 			add = fmt.Sprintf("pmm-admin add postgresql --username=postgres --password=%s --service-name=%s-postgresql --host=127.0.0.1 --port=5432",
 				shellQuote(c.Get("password")), n.Name)
 			if cl := c.Get("cluster"); cl != "" && hasKeyword(n, "patroni") {
+				cl = patroniScope(x, n.Name) // the cluster Patroni runs
 				add += " --cluster=" + shellQuote(cl)
 			}
 		case isMongo(c.Keyword):

@@ -85,16 +85,13 @@ const pxcBakeState = `g=$(ls /usr/lib64/galera4/libgalera_smm.so /usr/lib/galera
 // clustercheckScript serves /usr/bin/clustercheck on port 9200, as
 // anydbver's mysqlchk xinetd service does, with the script's default
 // user. systemd socket activation replaces xinetd, which EL9 dropped.
-func clustercheckScript(el7, createUser bool) string {
-	s := ""
-	if createUser {
-		s = `mysql <<'DBLAUNCH_SQL'
+// The step fails unless clustercheck answers 200 (a synced node): curl -f.
+func clustercheckScript(el7 bool) string {
+	s := `mysql <<'DBLAUNCH_SQL'
 CREATE USER IF NOT EXISTS 'clustercheckuser'@'localhost' IDENTIFIED BY 'clustercheckpassword!';
 GRANT PROCESS ON *.* TO 'clustercheckuser'@'localhost';
 DBLAUNCH_SQL
-`
-	}
-	s += `[ -x /usr/bin/clustercheck ] || { echo "no /usr/bin/clustercheck in this PXC package"; exit 1; }
+[ -x /usr/bin/clustercheck ] || { echo "no /usr/bin/clustercheck in this PXC package"; exit 1; }
 `
 	if el7 {
 		return s + `if [ ! -f /etc/xinetd.d/mysqlchk ]; then
@@ -122,8 +119,8 @@ mkdir -p /etc/systemd/system/xinetd.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/sbin/xinetd -stayalive -pidfile /var/run/xinetd.pid\n' > /etc/systemd/system/xinetd.service.d/dblaunch.conf
 systemctl daemon-reload >/dev/null 2>&1
 systemctl enable xinetd >/dev/null 2>&1; systemctl restart xinetd >/dev/null 2>&1
-for i in $(seq 1 50); do curl -m 15 -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
-echo "clustercheck does not answer on 9200"; exit 1
+for i in $(seq 1 100); do curl -m 15 -sf -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
+echo "clustercheck does not answer 200 on 9200:"; curl -m 15 -s -i http://127.0.0.1:9200/ | head -5; exit 1
 `
 	}
 	return s + `cat > /etc/systemd/system/mysqlchk.socket <<'DBLAUNCH_UNIT'
@@ -145,8 +142,8 @@ User=nobody
 DBLAUNCH_UNIT
 systemctl daemon-reload
 systemctl enable --now mysqlchk.socket >/dev/null 2>&1
-for i in $(seq 1 50); do curl -m 15 -s -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
-echo "clustercheck does not answer on 9200"; exit 1
+for i in $(seq 1 100); do curl -m 15 -sf -o /dev/null http://127.0.0.1:9200/ && exit 0; sleep 0.2; done
+echo "clustercheck does not answer 200 on 9200:"; curl -m 15 -s -i http://127.0.0.1:9200/ | head -5; exit 1
 `
 }
 
@@ -240,7 +237,10 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	pass := c.Get("password")
 	root, members := pxcCluster(x.Plan, n.Name)
 	configure := StepID(n.Name, c.Keyword, "configure")
-	sqlLoadSteps(g, x, n, c, []string{configure})
+	if c.Get("start-db") != "0" {
+		// After verify: a joiner refuses SQL until Galera syncs it.
+		sqlLoadSteps(g, x, n, c, append([]string{StepID(n.Name, c.Keyword, "verify")}, mysqlLoadDeps(x, n.Name)...))
+	}
 	deps := []string{BootStep(n.Name)}
 	bootstrap := root == n.Name
 	if !bootstrap {
@@ -273,11 +273,13 @@ func pxcSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	})
 	if c.Has("clustercheck") {
 		g.Add(engine.Step{
-			// After verify: the node is synced, and the user created on the
-			// bootstrap node reaches joiners through Galera.
+			// After verify: the node is synced. Every node creates the
+			// user if it is missing (Galera replicates it to the others):
+			// a joiner's step may run before the bootstrap node's, or the
+			// bootstrap node may not have clustercheck at all.
 			ID: StepID(n.Name, c.Keyword, "clustercheck"), Node: n.Name, Deps: []string{StepID(n.Name, c.Keyword, "verify")}, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error {
-				_, err := x.Exec(ctx, n.Name, clustercheckScript(n.OS == "el7", bootstrap))
+				_, err := x.Exec(ctx, n.Name, clustercheckScript(n.OS == "el7"))
 				return err
 			},
 		})

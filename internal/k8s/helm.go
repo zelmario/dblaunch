@@ -43,9 +43,10 @@ func helmRelease(c *plan.Component) string {
 }
 
 // installHelm installs an operator and its database with Helm, then
-// applies dbLaunch's CR edits (replicas, db-version, standby, backups) to
-// the CR the chart made, so both install paths give the same cluster.
-func installHelm(ctx context.Context, kc string, c *plan.Component, op Operator, ns, ver string, t *S3Target) error {
+// applies dbLaunch's CR edits (replicas, db-version, standby, backups,
+// PMM) to the CR the chart made, so both install paths give the same
+// cluster.
+func installHelm(ctx context.Context, kc string, c *plan.Component, op Operator, ns, ver string, t *S3Target, pmm bool) error {
 	ch, ok := helmCharts[c.Keyword]
 	if !ok {
 		return fmt.Errorf("%s,helm: no Helm chart for this operator", c.Keyword)
@@ -92,6 +93,15 @@ func installHelm(ctx context.Context, kc string, c *plan.Component, op Operator,
 		}
 		if err := applyObjects(ctx, kc, ns, extra); err != nil {
 			return false, "", err
+		}
+		if pmm && PMMMonitored(c) {
+			sec, err := wirePMM(ctx, kc, c, ver, cr)
+			if err != nil {
+				return false, "", stop(err)
+			}
+			if err := applyPMMSecret(ctx, kc, ns, sec); err != nil {
+				return false, "", err
+			}
 		}
 		b, _ := json.Marshal(cr)
 		// replace, not apply: fields the chart set and dbLaunch dropped

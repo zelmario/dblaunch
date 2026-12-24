@@ -3,6 +3,7 @@ package recipes
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/engine"
@@ -72,7 +73,7 @@ func nfsMountStep(n *plan.Node) string {
 }
 
 func nfsClientSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
-	srv := c.Get("server")
+	srv := serverNode(c)
 	mount := StepID(n.Name, c.Keyword, "mount")
 	if srv == "" || !hasKeyword(x.Node(srv), "nfs-server") {
 		g.Add(engine.Step{ID: mount, Node: n.Name, Deps: []string{BootStep(n.Name)},
@@ -100,4 +101,11 @@ func nfsClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		_, err := x.Exec(ctx, n.Name, fmt.Sprintf("mountpoint -q %s && touch %s && rm -f %s", dir, f, f))
 		return err
 	}}}
+}
+
+// serverNode is the node of server=nodeN[:port]: the docs allow a port,
+// and the node is what the client looks up.
+func serverNode(c *plan.Component) string {
+	n, _, _ := strings.Cut(c.Get("server"), ":")
+	return n
 }

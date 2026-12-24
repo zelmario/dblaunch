@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,7 +95,7 @@ as anydbver's.`,
 	pf := root.PersistentFlags()
 	pf.StringVarP(&g.provider, "provider", "p", "docker", "provider: docker, docker-image or kubectl")
 	pf.StringVarP(&g.namespace, "namespace", "n", "", "namespace, so several environments can coexist")
-	pf.StringVarP(&g.memory, "memory", "m", "", "memory limit for each OS node, for example 2g")
+	pf.StringVarP(&g.memory, "memory", "m", "", "memory limit for each node, for example 2g")
 	pf.StringVar(&g.cpus, "cpus", "", "CPU limit for each node, for example 2 or 1.5")
 	pf.BoolVar(&g.verbose, "verbose", false, "print every step and its output")
 	pf.BoolVar(&g.json, "json", false, "print machine-readable JSON")
@@ -147,7 +148,23 @@ func versionString() string {
 }
 
 // Main runs the CLI and returns the process exit code.
+// invoked holds the arguments of the running command: the MCP server runs
+// commands in process, where os.Args is "dblaunch mcp".
+var invoked []string
+
+// commandLine is the command a user would type to repeat this one.
+func commandLine() []string {
+	out := []string{"dblaunch"}
+	for _, a := range invoked {
+		if a != "--json" { // the MCP server adds it for itself
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
 func Main(args []string, stdout, stderr io.Writer) int {
+	invoked = args
 	root := NewRoot(stdout, stderr)
 	root.SetArgs(args)
 	err := root.Execute()
@@ -178,4 +195,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stderr, msg)
 	return code
+}
+
+// needDocker stops a command that drives containers with exit code 2
+// when Docker is missing or its daemon does not answer, instead of
+// letting each check or wait fail on its own.
+func needDocker(ctx context.Context) error {
+	if err := docker.Usable(ctx); err != nil {
+		return &ExitError{Code: plan.CodeNotConfigured, Err: fmt.Errorf("Error: %v", err)}
+	}
+	return nil
 }

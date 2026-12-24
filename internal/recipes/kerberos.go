@@ -74,11 +74,10 @@ touch /root/kerberos-samba.configured
 			return err
 		},
 	})
-	// Service principals for the nodes that use this KDC.
+	// Service principals for the nodes that use this KDC. MongoDB nodes
+	// add their own (mongoSteps), so a node added with deploy --keep gets
+	// one from a KDC that is already deployed.
 	for _, m := range x.Plan.Nodes {
-		if mongo := mongoComponent(m); mongo != nil && mongo.Get("kerberos-server") == n.Name {
-			kerberosMongoSteps(g, x, m, mongo, n.Name)
-		}
 		if pg := componentOf(m, isPostgres); pg != nil && pg.Get("kerberos-server") == n.Name {
 			kerberosPGSteps(g, x, m, pg, n.Name)
 		}
@@ -112,17 +111,33 @@ echo; base64 -w0 /tmp/%[1]s.keytab`, svc, spn, shellQuote(krbUserPassword)))
 }
 
 // kerberosPGSteps sets up GSSAPI on a PostgreSQL node. It runs after the
-// base backup on replicas, so the setup is not wiped as in anydbver.
+// base backup on replicas, so the setup is not wiped as in anydbver, and
+// after Patroni starts the server on a Patroni member: Patroni writes
+// pg_hba.conf and postgresql.conf itself, so the settings go through
+// patroni.yml there. dbauser01 is created where writes go (the primary,
+// the current Patroni leader), and reaches replicas by replication.
 func kerberosPGSteps(g *engine.Graph, x *Ctx, n *plan.Node, pg *plan.Component, kdc string) {
-	primary := pg.Get("master") == ""
+	patroni := hasKeyword(n, "patroni")
 	after := StepID(n.Name, pg.Keyword, "configure")
-	if !primary {
+	switch {
+	case patroni:
+		after = StepID(n.Name, "patroni", "start")
+	case pg.Get("master") != "":
 		after = StepID(n.Name, pg.Keyword, "replicate")
 	}
+	deps := []string{after, StepID(kdc, "kerberos", "configure")}
+	if top := pgStaticWriter(x, n.Name); top != n.Name {
+		// dbauser01 is created on the writer: not while its own Kerberos
+		// step restarts it.
+		if tc := pgComponent(x.Node(top)); tc != nil && hasKeyword(x.Node(tc.Get("kerberos-server")), "kerberos") {
+			deps = append(deps, StepID(top, tc.Keyword, "kerberos"))
+		}
+	}
 	maj := pgMajor(pg)
+	hba := fmt.Sprintf("host all %s 0.0.0.0/0 gss include_realm=0 krb_realm=%s", krbUsers, krbRealm)
 	g.Add(engine.Step{
 		ID: StepID(n.Name, pg.Keyword, "kerberos"), Node: n.Name, Timeout: 3 * time.Minute,
-		Deps: []string{after, StepID(kdc, "kerberos", "configure")},
+		Deps: deps,
 		Run: func(ctx context.Context) error {
 			kt, err := kerberosKeytab(ctx, x, kdc, "postgressvc_"+n.Name, "postgres/"+n.Name)
 			if err != nil {
@@ -132,17 +147,31 @@ func kerberosPGSteps(g *engine.Graph, x *Ctx, n *plan.Node, pg *plan.Component, 
 %[1]sDBLAUNCH_KRB5
 echo %[2]s | base64 -d > /etc/postgres.keytab
 chown postgres: /etc/postgres.keytab; chmod 600 /etc/postgres.keytab
-grep -q 'dblaunch kerberos' "$CONF/pg_hba.conf" || sed -i '1i host all %[3]s 0.0.0.0/0 gss include_realm=0 krb_realm=%[4]s # dblaunch kerberos' "$CONF/pg_hba.conf"
+`, krb5Conf(kdc, n.Name), shellQuote(kt))
+			if patroni {
+				// krb_server_keyfile takes effect on reload.
+				script += patroniConfScript(hba, []string{"krb_server_keyfile: /etc/postgres.keytab"})
+			} else {
+				script += fmt.Sprintf(`grep -q 'dblaunch kerberos' "$CONF/pg_hba.conf" || sed -i '1i %s # dblaunch kerberos' "$CONF/pg_hba.conf"
 grep -q '^krb_server_keyfile' "$CONF/postgresql.conf" || echo "krb_server_keyfile = '/etc/postgres.keytab'" >> "$CONF/postgresql.conf"
 systemctl restart "$SVC"
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
-`, krb5Conf(kdc, n.Name), shellQuote(kt), krbUsers, krbRealm)
-			if primary {
-				script += psql(`DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dbauser01') THEN CREATE ROLE dbauser01 LOGIN SUPERUSER; END IF;
-END $$;`)
+`, hba)
 			}
-			_, err = x.Exec(ctx, n.Name, script)
+			if _, err = x.Exec(ctx, n.Name, script); err != nil {
+				return err
+			}
+			writer, err := pgWriter(ctx, x, n.Name)
+			if err != nil {
+				return err
+			}
+			wc := pgComponent(x.Node(writer))
+			if wc == nil {
+				return fmt.Errorf("%s runs no PostgreSQL server", writer)
+			}
+			_, err = x.Exec(ctx, writer, pgEnv(pgMajor(wc))+psql(`DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dbauser01') THEN CREATE ROLE dbauser01 LOGIN SUPERUSER; END IF;
+END $$;`))
 			return err
 		},
 	})
@@ -200,13 +229,32 @@ func krb5Conf(kdc, host string) string {
 }
 
 func kerberosMongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, mongo *plan.Component, kdc string) {
-	primary := mongo.Get("replica-set") == "" || mongo.Get("master") == ""
+	step := StepID(n.Name, mongo.Keyword, "kerberos")
+	fail := func(err error) {
+		g.Add(engine.Step{ID: step, Node: n.Name, Deps: []string{StepID(n.Name, mongo.Keyword, "configure")},
+			Run: func(context.Context) error { return err }})
+	}
+	if mongo.Keyword == "mongodb" {
+		fail(mongoCommunityAuth("Kerberos (GSSAPI)"))
+		return
+	}
+	if !hasKeyword(x.Node(kdc), "kerberos") {
+		fail(fmt.Errorf("kerberos-server=%s: %s runs no kerberos", kdc, kdc))
+		return
+	}
+	// Without a running mongod (start-db=0, mongos) the node still gets
+	// the keytab and the configuration, for the user to start mongod.
+	runs := mongodRuns(n, mongo)
+	rs := mongo.Get("replica-set")
 	g.Add(engine.Step{
-		ID: StepID(n.Name, mongo.Keyword, "kerberos"), Node: n.Name, Timeout: 3 * time.Minute,
+		ID: step, Node: n.Name, Timeout: 3 * time.Minute,
 		Deps: []string{StepID(n.Name, mongo.Keyword, "configure"), StepID(kdc, "kerberos", "configure")},
 		Run: func(ctx context.Context) error {
 			kt, err := kerberosKeytab(ctx, x, kdc, "mongodbsvc_"+n.Name, "mongodb/"+n.Name)
 			if err != nil {
+				return err
+			}
+			if err := editMongoConf(ctx, x, n.Name, func(conf map[string]any) { addMongoAuthMechanisms(conf, "GSSAPI") }); err != nil {
 				return err
 			}
 			script := fmt.Sprintf(`cat > /etc/krb5.conf <<'DBLAUNCH_KRB5'
@@ -216,26 +264,33 @@ u=mongod; id mongod >/dev/null 2>&1 || u=mongodb
 chown $u: /etc/mongodb.keytab; chmod 600 /etc/mongodb.keytab
 mkdir -p /etc/systemd/system/mongod.service.d
 printf '[Service]\nEnvironment="KRB5_KTNAME=/etc/mongodb.keytab"\n' > /etc/systemd/system/mongod.service.d/krb5.conf
-grep -q 'authenticationMechanisms' /etc/mongod.conf || printf 'setParameter:\n  authenticationMechanisms: SCRAM-SHA-1,SCRAM-SHA-256,GSSAPI\n' >> /etc/mongod.conf
-grep -q 'GSSAPI' /etc/mongod.conf || sed -i 's/^\(  authenticationMechanisms: .*\)$/\1,GSSAPI/' /etc/mongod.conf
-systemctl daemon-reload; systemctl restart mongod
-for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 0.1; done
+systemctl daemon-reload
 `, krb5Conf(kdc, n.Name), shellQuote(kt))
+			if runs {
+				script += mongoRestartScript
+			}
 			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})
-	if !primary {
+	if !runs || (rs != "" && mongo.Get("master") != "") {
 		return
+	}
+	userDeps := []string{StepID(n.Name, mongo.Keyword, "initiate")}
+	if mongoLDAPStep(n, mongo) {
+		// The LDAP step restarts mongod after this node's Kerberos step.
+		userDeps = append(userDeps, StepID(n.Name, "ldap-master", "mongodb"))
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, mongo.Keyword, "kerberos-user"), Node: n.Name, Timeout: time.Minute,
-		Deps: []string{StepID(n.Name, mongo.Keyword, "initiate")},
+		Deps: userDeps,
 		Run: func(ctx context.Context) error {
+			// Through the replica set: after a failover (playbook) another
+			// member is primary.
 			js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
 const ext = db.getSiblingDB("$external");
 if (!ext.getUser("dbauser01@` + krbRealm + `")) ext.createUser({user: "dbauser01@` + krbRealm + `", roles: [{role: "root", db: "admin"}]});`
-			_, err := x.Exec(ctx, n.Name, mongosh(mongoURI(mongo.Get("user"), mongo.Get("password")), js))
+			_, err := x.Exec(ctx, n.Name, mongosh(mongoRSURI(mongo.Get("user"), mongo.Get("password"), n.Name, rs), js))
 			return err
 		},
 	})
@@ -244,9 +299,9 @@ if (!ext.getUser("dbauser01@` + krbRealm + `")) ext.createUser({user: "dbauser01
 // kerberosMongoCheck proves dbauser01 logs in to mongod with GSSAPI.
 func kerberosMongoCheck(x *Ctx, n *plan.Node) Check {
 	return Check{Name: "dbauser01@" + krbRealm + " logs in to MongoDB with Kerberos", Run: func(ctx context.Context) error {
-		_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`export KRB5CCNAME=/tmp/dblaunch-krb5cc
+		_, err := x.Exec(ctx, n.Name, mongoShellFunc+fmt.Sprintf(`export KRB5CCNAME=/tmp/dblaunch-krb5cc
 echo `+krbUserPassword+` | kinit dbauser01@%[1]s >/dev/null
-mongosh --quiet --norc "mongodb://dbauser01%%40%[1]s@%[2]s:27017/?authMechanism=GSSAPI&authSource=%%24external&directConnection=true" --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q dbauser01
+dblaunch_msh "mongodb://dbauser01%%40%[1]s@%[2]s:27017/?authMechanism=GSSAPI&authSource=%%24external" --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q dbauser01
 kdestroy`, krbRealm, n.Name))
 		return err
 	}}

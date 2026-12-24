@@ -235,7 +235,7 @@ done
 
 func corootClientSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	configure := StepID(n.Name, c.Keyword, "configure")
-	srv := c.Get("server")
+	srv := serverNode(c)
 	t, err := corootTargetOf(n, c)
 	if err == nil && !hasKeyword(x.Node(srv), "coroot-server") {
 		err = fmt.Errorf("coroot-client: server=%s runs no coroot-server", srv)
@@ -284,7 +284,7 @@ pg $BIN/psql -X -q -h /var/run/postgresql -c 'CREATE EXTENSION IF NOT EXISTS pg_
 var corootUpMetric = map[string]string{"mysql": "mysql_up", "postgres": "pg_up", "mongodb": "mongo_up", "redis": "redis_up"}
 
 func corootClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
-	srv := c.Get("server")
+	srv := serverNode(c)
 	t, err := corootTargetOf(n, c)
 	return []Check{{Name: "Coroot lists " + n.Name + " and collects its database metrics", Timeout: 5 * time.Minute, Run: func(ctx context.Context) error {
 		if err != nil {

@@ -227,29 +227,58 @@ echo "getent passwd dba does not see the directory"; exit 1
 	})
 	ldapSQLSteps(g, x, n, c, srv, sc, configure)
 	mongo := mongoComponent(n)
-	if mongo == nil || mongo.Get("start-db") == "0" {
+	if !mongoLDAPStep(n, mongo) {
+		// No mongod runs here (start-db=0, or mongos holds the port).
 		return
 	}
-	// PSMDB: LDAP logins with PLAIN through saslauthd.
-	member := StepID(n.Name, mongo.Keyword, "initiate")
-	if mongo.Get("replica-set") != "" && mongo.Get("master") != "" {
-		member = StepID(n.Name, mongo.Keyword, "join")
+	step := StepID(n.Name, c.Keyword, "mongodb")
+	member := mongoMemberStep(x, n.Name)
+	deps := []string{configure, member}
+	if mongo.Get("kerberos-server") != "" {
+		// Both edit mongod.conf and restart mongod: one at a time.
+		deps = append(deps, StepID(n.Name, mongo.Keyword, "kerberos"))
 	}
+	if mongo.Keyword == "mongodb" {
+		g.Add(engine.Step{ID: step, Node: n.Name, Deps: deps,
+			Run: func(context.Context) error { return mongoCommunityAuth("LDAP") }})
+		return
+	}
+	// The first member of a set creates the $external user or the LDAP
+	// roles, through the replica set: its own restart steps it down.
 	primary := mongo.Get("replica-set") == "" || mongo.Get("master") == ""
-	if c.Has("native") {
-		mongoNativeLDAPStep(g, x, n, c, mongo, srv, sc, configure, member, primary)
-		return
-	}
+	native := c.Has("native")
 	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "mongodb"), Node: n.Name, Deps: []string{configure, member}, Timeout: 3 * time.Minute,
+		ID: step, Node: n.Name, Deps: deps, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`mkdir -p /etc/sasl2
+			script := ""
+			if native {
+				// PSMDB's own LDAP support: mongod binds to the LDAP server
+				// itself, maps a login to uid=<login>,ou=People and takes
+				// its roles from the posix groups that list it.
+				if err := editMongoConf(ctx, x, n.Name, func(conf map[string]any) {
+					mongoSection(conf, "security")["ldap"] = mongoNativeLDAP(srv, sc.Get("password"))
+					addMongoAuthMechanisms(conf, "PLAIN")
+				}); err != nil {
+					return err
+				}
+			} else {
+				// LDAP logins with PLAIN through saslauthd.
+				if err := editMongoConf(ctx, x, n.Name, func(conf map[string]any) { addMongoAuthMechanisms(conf, "PLAIN") }); err != nil {
+					return err
+				}
+				// mech_list limits Cyrus SASL in mongod: with Kerberos on the
+				// node too, GSSAPI must stay in it.
+				mechs := "plain"
+				if mongo.Get("kerberos-server") != "" {
+					mechs = "plain gssapi"
+				}
+				script = fmt.Sprintf(`mkdir -p /etc/sasl2
 cat > /etc/saslauthd.conf <<'DBLAUNCH_SASL'
 ldap_servers: ldap://%[1]s:389
 ldap_search_base: ou=People,%[2]s
 ldap_filter: (uid=%%u)
 DBLAUNCH_SASL
-printf 'pwcheck_method: saslauthd\nsaslauthd_path: /var/run/saslauthd/mux\nlog_level: 5\nmech_list: plain\n' > /etc/sasl2/mongodb.conf
+printf 'pwcheck_method: saslauthd\nsaslauthd_path: /var/run/saslauthd/mux\nlog_level: 5\nmech_list: %[3]s\n' > /etc/sasl2/mongodb.conf
 [ -f /etc/sysconfig/saslauthd ] && sed -i 's/^MECH=.*/MECH=ldap/' /etc/sysconfig/saslauthd
 if [ -f /etc/default/saslauthd ]; then sed -i -e 's/^MECHANISMS=.*/MECHANISMS="ldap"/' -e 's/^START=.*/START=yes/' -e 's#^OPTIONS=.*#OPTIONS="-c -m /var/run/saslauthd"#' /etc/default/saslauthd
   # Ubuntu 22.04 ships the file without START, and the init script then
@@ -259,21 +288,23 @@ if [ -f /etc/default/saslauthd ]; then sed -i -e 's/^MECHANISMS=.*/MECHANISMS="l
 fi
 systemctl enable saslauthd >/dev/null 2>&1; systemctl restart saslauthd || { journalctl -u saslauthd --no-pager | tail -10; exit 1; }
 chmod 755 /var/run/saslauthd
-grep -q 'authenticationMechanisms' /etc/mongod.conf || printf 'setParameter:\n  authenticationMechanisms: PLAIN,SCRAM-SHA-1,SCRAM-SHA-256\n' >> /etc/mongod.conf
-systemctl restart mongod
-for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 0.1; done
-`, srv, ldapBase)
+`, srv, ldapBase, mechs)
+			}
+			script += mongoRestartScript
 			if primary {
 				user, pass := mongo.Get("user"), mongo.Get("password")
-				uri := mongoURI(user, pass)
-				if rs := mongo.Get("replica-set"); rs != "" {
-					// The restart above steps this primary down: write
-					// through the replica set, to whichever member leads.
-					uri = fmt.Sprintf("mongodb://%s:%s@%s:27017/admin?authSource=admin&replicaSet=%s", urlEscape(user), urlEscape(pass), n.Name, rs)
-				}
+				uri := mongoRSURI(user, pass, n.Name, mongo.Get("replica-set"))
 				js := `for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
 const ext = db.getSiblingDB("$external");
 if (!ext.getUser("perconaro")) ext.createUser({user: "perconaro", roles: [{role: "read", db: "percona"}]});`
+				if native {
+					// Group dbas (dba) is root, group developers (perconaro)
+					// reads the percona database.
+					js = fmt.Sprintf(`for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
+const a = db.getSiblingDB("admin");
+const roles = {"cn=dbas,ou=Group,%[1]s": [{role: "root", db: "admin"}], "cn=developers,ou=Group,%[1]s": [{role: "read", db: "percona"}]};
+for (const [r, inherit] of Object.entries(roles)) if (!a.getRole(r)) a.createRole({role: r, privileges: [], roles: inherit});`, ldapBase)
+				}
 				script += mongosh(uri, js)
 			}
 			_, err := x.Exec(ctx, n.Name, script)
@@ -282,51 +313,22 @@ if (!ext.getUser("perconaro")) ext.createUser({user: "perconaro", roles: [{role:
 	})
 }
 
-// mongoNativeLDAPStep sets up PSMDB's own LDAP support
-// (ldap-master:nodeN,native): mongod binds to the LDAP server itself, maps
-// a login to uid=<login>,ou=People and takes its roles from the posix
-// groups that list it. Group dbas (dba) is root, group developers
-// (perconaro) reads the percona database.
-func mongoNativeLDAPStep(g *engine.Graph, x *Ctx, n *plan.Node, c, mongo *plan.Component, srv string, sc *plan.Component, configure, member string, primary bool) {
-	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "mongodb"), Node: n.Name, Deps: []string{configure, member}, Timeout: 3 * time.Minute,
-		Run: func(ctx context.Context) error {
-			script := fmt.Sprintf(`if ! grep -q '^  ldap:' /etc/mongod.conf; then
-cat > /tmp/dblaunch-ldap.yaml <<'DBLAUNCH_LDAP'
-  ldap:
-    servers: "%[1]s"
-    transportSecurity: none
-    bind:
-      method: simple
-      queryUser: "cn=ldapadm,%[2]s"
-      queryPassword: %[3]s
-    userToDNMapping: '[{match: "(.+)", substitution: "uid={0},ou=People,%[2]s"}]'
-    authz:
-      queryTemplate: "ou=Group,%[2]s??one?(memberUid={PROVIDED_USER})"
-DBLAUNCH_LDAP
-  awk '{print} /^security:/ {while ((getline l < "/tmp/dblaunch-ldap.yaml") > 0) print l}' /etc/mongod.conf > /tmp/mongod.conf.new
-  cat /tmp/mongod.conf.new > /etc/mongod.conf; rm -f /tmp/mongod.conf.new /tmp/dblaunch-ldap.yaml
-fi
-grep -q 'authenticationMechanisms' /etc/mongod.conf || printf 'setParameter:\n  authenticationMechanisms: PLAIN,SCRAM-SHA-1,SCRAM-SHA-256\n' >> /etc/mongod.conf
-systemctl restart mongod || { journalctl -u mongod --no-pager | tail -15; tail -20 /var/log/mongo/mongod.log /var/log/mongodb/mongod.log 2>/dev/null; exit 1; }
-for i in $(seq 1 300); do mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --eval 'db.hello().ok' >/dev/null 2>&1 && break; sleep 0.1; done
-`, srv, ldapBase, yamlQuote(sc.Get("password")))
-			if primary {
-				user, pass := mongo.Get("user"), mongo.Get("password")
-				uri := mongoURI(user, pass)
-				if rs := mongo.Get("replica-set"); rs != "" {
-					uri = fmt.Sprintf("mongodb://%s:%s@%s:27017/admin?authSource=admin&replicaSet=%s", urlEscape(user), urlEscape(pass), n.Name, rs)
-				}
-				js := fmt.Sprintf(`for (let i = 0; i < 300 && !db.hello().isWritablePrimary; i++) sleep(100);
-const a = db.getSiblingDB("admin");
-const roles = {"cn=dbas,ou=Group,%[1]s": [{role: "root", db: "admin"}], "cn=developers,ou=Group,%[1]s": [{role: "read", db: "percona"}]};
-for (const [r, inherit] of Object.entries(roles)) if (!a.getRole(r)) a.createRole({role: r, privileges: [], roles: inherit});`, ldapBase)
-				script += mongosh(uri, js)
-			}
-			_, err := x.Exec(ctx, n.Name, script)
-			return err
+// mongoNativeLDAP is the security.ldap section of mongod.conf for the
+// directory of an ldap node.
+func mongoNativeLDAP(srv, pass string) map[string]any {
+	return map[string]any{
+		"servers":           srv,
+		"transportSecurity": "none",
+		"bind": map[string]any{
+			"method":        "simple",
+			"queryUser":     "cn=ldapadm," + ldapBase,
+			"queryPassword": pass,
 		},
-	})
+		"userToDNMapping": `[{match: "(.+)", substitution: "uid={0},ou=People,` + ldapBase + `"}]`,
+		"authz": map[string]any{
+			"queryTemplate": "ou=Group," + ldapBase + "??one?(memberUid={PROVIDED_USER})",
+		},
+	}
 }
 
 func isPSOrPXC(kw string) bool { return kw == "percona-server" || isPXC(kw) }
@@ -335,7 +337,9 @@ func isPSOrPXC(kw string) bool { return kw == "percona-server" || isPXC(kw) }
 // its LDAP password. Percona Server and PXC use the auth_pam plugin through
 // sssd, as anydbver does; PostgreSQL uses its ldap method in pg_hba.conf.
 func ldapSQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, srv string, sc *plan.Component, configure string) {
-	if my := componentOf(n, isPSOrPXC); my != nil && my.Get("start-db") != "0" {
+	if my := componentOf(n, isPSOrPXC); my != nil && my.Get("start-db") != "0" && my.Has("group-replication") {
+		ldapGroupReplicationStep(g, x, n, c, my, configure)
+	} else if my != nil && my.Get("start-db") != "0" {
 		ready := StepID(n.Name, my.Keyword, "configure")
 		if isPXC(my.Keyword) {
 			// A joiner refuses SQL until Galera syncs it: verify waits.
@@ -345,8 +349,7 @@ func ldapSQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, srv 
 			ID: StepID(n.Name, c.Keyword, "mysql"), Node: n.Name, Timeout: 2 * time.Minute,
 			Deps: []string{configure, ready},
 			Run: func(ctx context.Context) error {
-				_, err := x.Exec(ctx, n.Name, `printf 'auth required pam_sss.so\naccount required pam_sss.so\n' > /etc/pam.d/mysqld
-mysql <<'DBLAUNCH_SQL'
+				_, err := x.Exec(ctx, n.Name, ldapPAMFile+`mysql <<'DBLAUNCH_SQL'
 SET sql_log_bin=0;
 SET @have = (SELECT COUNT(*) FROM information_schema.PLUGINS WHERE PLUGIN_NAME = 'auth_pam');
 SET @sql = IF(@have = 0, "INSTALL PLUGIN auth_pam SONAME 'auth_pam.so'", 'DO 0');
@@ -360,12 +363,15 @@ DBLAUNCH_SQL
 		})
 	}
 	pg := componentOf(n, isPostgres)
-	if pg == nil || pg.Get("start-db") == "0" || hasKeyword(n, "patroni") {
+	if pg == nil || !pgStarts(n, pg) {
 		return
 	}
-	writable := pg.Get("master") == "" || pg.Get("logical-db") != ""
+	patroni := hasKeyword(n, "patroni")
 	after := StepID(n.Name, pg.Keyword, "configure")
-	if !writable {
+	switch {
+	case patroni:
+		after = StepID(n.Name, "patroni", "start")
+	case pg.Get("master") != "":
 		after = StepID(n.Name, pg.Keyword, "replicate")
 	}
 	g.Add(engine.Step{
@@ -373,14 +379,66 @@ DBLAUNCH_SQL
 		Deps: []string{configure, after},
 		Run: func(ctx context.Context) error {
 			line := fmt.Sprintf(`host all dba 0.0.0.0/0 ldap ldapserver=%s ldapbasedn="ou=People,%s" ldapsearchattribute=uid`, srv, ldapBase)
-			script := pgEnv(pgMajor(pg)) + fmt.Sprintf(`grep -qF %[1]s "$CONF/pg_hba.conf" || sed -i '1i %[2]s' "$CONF/pg_hba.conf"
-`, shellQuote(line), strings.ReplaceAll(line, `"`, `\"`))
-			if writable {
-				script += psql(`SELECT 'CREATE ROLE dba LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dba')\gexec
-GRANT ALL ON DATABASE postgres TO dba;`)
+			script := pgEnv(pgMajor(pg))
+			if patroni {
+				// Patroni writes pg_hba.conf from patroni.yml.
+				script += patroniConfScript(line, nil)
+			} else {
+				script += fmt.Sprintf(`grep -qF %[1]s "$CONF/pg_hba.conf" || sed -i '1i %[2]s' "$CONF/pg_hba.conf"
+`, shellQuote(line), strings.ReplaceAll(line, `"`, `\"`)) + psql("SELECT pg_reload_conf();")
 			}
-			script += psql("SELECT pg_reload_conf();")
-			_, err := x.Exec(ctx, n.Name, script)
+			if _, err := x.Exec(ctx, n.Name, script); err != nil {
+				return err
+			}
+			// The role is created where writes go: here on a primary or a
+			// logical subscriber, on the primary (the current Patroni
+			// leader) for a physical replica, which gets it by replication.
+			writer, err := pgWriter(ctx, x, n.Name)
+			if err != nil {
+				return err
+			}
+			wc := pgComponent(x.Node(writer))
+			if wc == nil {
+				return fmt.Errorf("%s runs no PostgreSQL server", writer)
+			}
+			_, err = x.Exec(ctx, writer, pgEnv(pgMajor(wc))+psql(`SELECT 'CREATE ROLE dba LOGIN' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'dba')\gexec
+GRANT ALL ON DATABASE postgres TO dba;`))
+			return err
+		},
+	})
+}
+
+// ldapPAMFile makes the mysqld PAM service authenticate through sssd.
+const ldapPAMFile = `printf 'auth required pam_sss.so\naccount required pam_sss.so\n' > /etc/pam.d/mysqld
+`
+
+// ldapGroupReplicationStep sets up dba on a Group Replication member.
+// Secondaries are super_read_only once they join, so dba is created on
+// the primary, written to the binary log, and reaches every member
+// through the group; auth_pam is loaded at startup on every member (see
+// grFillConfig). It runs once the whole group is ONLINE.
+func ldapGroupReplicationStep(g *engine.Graph, x *Ctx, n *plan.Node, c, my *plan.Component, configure string) {
+	root, members := grCluster(x.Plan, n.Name)
+	rc := mysqlComponent(x.Node(root))
+	if rc == nil || rc.Get("start-db") == "0" {
+		return
+	}
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "mysql"), Node: n.Name, Timeout: 3 * time.Minute,
+		Deps: []string{configure, StepID(root, rc.Keyword, "verify")},
+		Run: func(ctx context.Context) error {
+			if _, err := x.Exec(ctx, n.Name, ldapPAMFile); err != nil {
+				return err
+			}
+			primary, err := grPrimary(ctx, x, members, mysqlVersion(my))
+			if err != nil {
+				return err
+			}
+			_, err = x.Exec(ctx, primary, `mysql <<'DBLAUNCH_SQL'
+CREATE USER IF NOT EXISTS 'dba'@'%' IDENTIFIED WITH auth_pam;
+GRANT ALL PRIVILEGES ON *.* TO 'dba'@'%';
+DBLAUNCH_SQL
+`)
 			return err
 		},
 	})
@@ -398,21 +456,21 @@ func ldapClientChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			return err
 		}})
 	}
-	if pg := componentOf(n, isPostgres); pg != nil && sc != nil && pg.Get("start-db") != "0" && !hasKeyword(n, "patroni") {
+	if pg := componentOf(n, isPostgres); pg != nil && sc != nil && pgStarts(n, pg) {
 		checks = append(checks, Check{Name: "dba logs in to PostgreSQL with its LDAP password", Run: func(ctx context.Context) error {
 			_, err := x.Exec(ctx, n.Name, pgEnv(pgMajor(pg))+fmt.Sprintf(`PGPASSWORD=%s "$BIN/psql" -X -h 127.0.0.1 -U dba -d postgres -tAc 'SELECT current_user' | grep -qx dba`, shellQuote(sc.Get("password"))))
 			return err
 		}})
 	}
-	if mongo := mongoComponent(n); mongo != nil && sc != nil {
+	if mongo := mongoComponent(n); mongoLDAPStep(n, mongo) && mongo.Keyword != "mongodb" && sc != nil {
 		checks = append(checks, Check{Name: "perconaro logs in to MongoDB with its LDAP password", Run: func(ctx context.Context) error {
-			_, err := x.Exec(ctx, n.Name, fmt.Sprintf(`mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --authenticationMechanism PLAIN --authenticationDatabase '$external' -u perconaro -p %s --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q perconaro`,
+			_, err := x.Exec(ctx, n.Name, mongoShellFunc+fmt.Sprintf(`dblaunch_msh mongodb://127.0.0.1:27017/ --authenticationMechanism PLAIN --authenticationDatabase '$external' -u perconaro -p %s --eval 'db.runCommand({connectionStatus: 1}).authInfo.authenticatedUsers[0].user' | grep -q perconaro`,
 				shellQuote(sc.Get("password"))))
 			return err
 		}})
 		if c.Has("native") {
 			checks = append(checks, Check{Name: "dba logs in to MongoDB through native LDAP and is root through group dbas", Run: func(ctx context.Context) error {
-				out, err := x.Exec(ctx, n.Name, fmt.Sprintf(`mongosh --quiet --norc "mongodb://127.0.0.1:27017/?directConnection=true" --authenticationMechanism PLAIN --authenticationDatabase '$external' -u dba -p %s --eval 'JSON.stringify(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles) + " getCmdLineOpts=" + db.adminCommand({getCmdLineOpts: 1}).ok' 2>&1`,
+				out, err := x.Exec(ctx, n.Name, mongoShellFunc+fmt.Sprintf(`dblaunch_msh mongodb://127.0.0.1:27017/ --authenticationMechanism PLAIN --authenticationDatabase '$external' -u dba -p %s --eval 'JSON.stringify(db.runCommand({connectionStatus: 1}).authInfo.authenticatedUserRoles) + " getCmdLineOpts=" + db.adminCommand({getCmdLineOpts: 1}).ok' 2>&1`,
 					shellQuote(sc.Get("password"))))
 				if err != nil {
 					return err

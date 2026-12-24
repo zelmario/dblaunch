@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,9 @@ type Component struct {
 	Options map[string]string `json:"options,omitempty"`
 	Nodes   []string          `json:"nodes,omitempty"` // node-list keywords
 	Refs    []Ref             `json:"refs,omitempty"`
+	// typed holds the options given on the command line, as opposed to
+	// defaults: tools inherit credentials only where none were typed.
+	typed map[string]bool
 }
 
 // Ref is an edge from a component option to another node.
@@ -138,6 +142,12 @@ func Build(args []string, o Options) (*Plan, *Errors) {
 	for _, dn := range nodes {
 		p.Nodes = append(p.Nodes, buildNode(dn, o, defined, errs))
 	}
+	inheritCredentials(p)
+	patroniScopeFromPG(p)
+	checkRefTargets(p, errs)
+	checkGTIDModes(p, errs)
+	checkPBMEveryMember(p, errs)
+	pmmClientMajor(p, errs)
 	if errs.Empty() && o.Catalog != nil {
 		resolveVersions(p, o, errs)
 	}
@@ -148,6 +158,275 @@ func Build(args []string, o Options) (*Plan, *Errors) {
 		return p, nil
 	}
 	return p, errs
+}
+
+var (
+	pgServers    = []string{"postgresql", "percona-postgresql"}
+	mongoServers = []string{"percona-server-mongodb", "mongodb"}
+)
+
+// refTargets names, for a keyword's option that points at a node, the
+// keywords that node must run. A wrong target used to fail half way
+// through the deploy, after every image was built.
+var refTargets = map[string]map[string][]string{
+	"pmm-client":             {"server": {"pmm-server"}, "mysql": mysqlServers},
+	"coroot-client":          {"server": {"coroot-server"}},
+	"percona-proxysql":       {"master": mysqlServers},
+	"percona-orchestrator":   {"master": mysqlServers},
+	"sysbench":               {"mysql": append([]string{"percona-proxysql", "haproxy-galera", "percona-haproxy"}, mysqlServers...)},
+	"barman":                 {"source": pgServers},
+	"nfs-client":             {"server": {"nfs-server"}},
+	"percona-backup-mongodb": {"s3": {"minio"}},
+	"pgbackrest":             {"s3": {"minio"}},
+	"patroni":                {"master": pgServers, "standby": pgServers},
+	"postgresql":             {"master": pgServers, "kerberos-server": {"kerberos"}},
+	"percona-postgresql":     {"master": pgServers, "kerberos-server": {"kerberos"}},
+	"percona-server":         {"master": mysqlServers, "kerberos-server": {"kerberos"}},
+	"mysql":                  {"master": mysqlServers},
+	"mariadb":                {"master": mysqlServers},
+	"percona-server-mongodb": {"master": mongoServers, "kerberos-server": {"kerberos"}},
+	"mongodb":                {"master": mongoServers},
+	"ldap-master":            {"ldap-master": {"ldap"}},
+	"pgbouncer":              {"pgbouncer": append([]string{"haproxy-pg", "haproxy-patroni"}, pgServers...)},
+	"haproxy-pg":             {"haproxy-pg": pgServers},
+	"haproxy-patroni":        {"haproxy-patroni": {"patroni"}},
+}
+
+// requiredRefs are options a keyword cannot work without.
+var requiredRefs = map[string]string{"nfs-client": "server", "pmm-client": "server"}
+
+// checkGTIDModes refuses async replication between a server with GTIDs and
+// one without (nogtid): MySQL stops it with "gtid_mode=OFF on the source,
+// ON on the replica". PXC always runs with GTIDs; MariaDB has no gtid_mode.
+func checkGTIDModes(p *Plan, errs *Errors) {
+	byName := map[string]*Node{}
+	for _, n := range p.Nodes {
+		byName[n.Name] = n
+	}
+	gtidServer := func(n *Node) *Component {
+		for _, c := range n.Components {
+			switch c.Keyword {
+			case "percona-server", "mysql", "alisql", "percona-xtradb-cluster":
+				return c
+			}
+		}
+		return nil
+	}
+	for _, n := range p.Nodes {
+		c := gtidServer(n)
+		if c == nil || c.Keyword == "percona-xtradb-cluster" || c.Has("group-replication") || c.Has("galera") {
+			continue
+		}
+		src := c.Options["master"]
+		sn := byName[src]
+		if src == "" || sn == nil {
+			continue
+		}
+		sc := gtidServer(sn)
+		if sc == nil {
+			continue
+		}
+		if c.Has("nogtid") != sc.Has("nogtid") {
+			errs.add(CodeUnknownOption, n.Name+": nogtid must be set on both "+n.Name+" and its source "+src+
+				": gtid_mode=OFF on one side and ON on the other cannot replicate", "")
+		}
+	}
+}
+
+// checkPBMEveryMember refuses pbm on only some members of a replica set:
+// PBM needs pbm-agent next to every mongod, and its backups fail with
+// "no progress from leader" when the primary has none.
+func checkPBMEveryMember(p *Plan, errs *Errors) {
+	members := map[string][]*Node{}
+	withPBM := map[string]bool{}
+	for _, n := range p.Nodes {
+		for _, c := range n.Components {
+			if (c.Keyword == "percona-server-mongodb" || c.Keyword == "mongodb") && c.Options["replica-set"] != "" {
+				rs := c.Options["replica-set"]
+				members[rs] = append(members[rs], n)
+				if hasKeyword(n, "percona-backup-mongodb") {
+					withPBM[rs] = true
+				}
+			}
+		}
+	}
+	for rs, ns := range members {
+		if !withPBM[rs] {
+			continue
+		}
+		for _, n := range ns {
+			if !hasKeyword(n, "percona-backup-mongodb") {
+				errs.add(CodeUnknownOption, n.Name+": replica set "+rs+" has pbm on other members but not on "+n.Name+
+					": PBM needs pbm-agent next to every mongod", "Add pbm to "+n.Name+".")
+			}
+		}
+	}
+}
+
+func checkRefTargets(p *Plan, errs *Errors) {
+	byName := map[string]*Node{}
+	for _, n := range p.Nodes {
+		byName[n.Name] = n
+	}
+	runs := func(n *Node, kws []string) bool {
+		for _, c := range n.Components {
+			if slices.Contains(kws, c.Keyword) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, n := range p.Nodes {
+		for _, c := range n.Components {
+			if opt, ok := requiredRefs[c.Keyword]; ok && c.Options[opt] == "" && !(c.Keyword == "pmm-client" && c.Options["mysql"] != "") {
+				errs.add(CodeUnknownOption, fmt.Sprintf("%s: %s needs %s=nodeN", n.Name, c.Keyword, opt),
+					fmt.Sprintf("Name the node it uses: %s:%s=node0", c.Keyword, opt))
+			}
+			targets := refTargets[c.Keyword]
+			for _, r := range c.Refs {
+				want, ok := targets[r.Option]
+				if !ok {
+					continue
+				}
+				t := byName[r.Node]
+				if t == nil || runs(t, want) {
+					continue // a node of an earlier deploy (--keep), or right
+				}
+				errs.add(CodeUnknownOption, fmt.Sprintf("%s: %s %s=%s: %s runs no %s", n.Name, c.Keyword, r.Option, r.Node, r.Node, strings.Join(want, " or ")),
+					fmt.Sprintf("Point %s at the node that runs it.", r.Option))
+			}
+		}
+	}
+}
+
+// pmmClientMajor makes an unpinned pmm-client follow its server's major
+// (a PMM 3 client cannot register with PMM 2), and refuses a pinned
+// client of the other major.
+func pmmClientMajor(p *Plan, errs *Errors) {
+	major := func(spec string) string {
+		if spec == "" || spec == "latest" {
+			return ""
+		}
+		m, _, _ := strings.Cut(spec, ".")
+		return m
+	}
+	for _, n := range p.Nodes {
+		for _, c := range n.Components {
+			if c.Keyword != "pmm-client" {
+				continue
+			}
+			host, _, _ := strings.Cut(c.Options["server"], ":")
+			var srv *Component
+			for _, t := range p.Nodes {
+				if t.Name != host {
+					continue
+				}
+				for _, tc := range t.Components {
+					if tc.Keyword == "pmm-server" {
+						srv = tc
+					}
+				}
+			}
+			if srv == nil {
+				continue
+			}
+			want := major(srv.Spec)
+			if want == "" {
+				continue // the newest server: the newest client matches it
+			}
+			switch have := major(c.Spec); {
+			case have == "":
+				c.Spec = want
+			case have != want:
+				errs.add(CodeUnknownVersion, fmt.Sprintf("%s: pmm-client %s cannot register with PMM Server %s on %s", n.Name, c.Spec, srv.Spec, host),
+					fmt.Sprintf("Give the client the server's major: pmm-client:%s, or leave its version out", want))
+			}
+		}
+	}
+}
+
+// patroniScopeFromPG names a Patroni cluster after pg's cluster= when
+// patroni:cluster= was not typed: ppg:17,cluster=prod patroni runs scope
+// prod, as the cluster label PMM gets says. Resolved here, so a playbook
+// from the saved plan uses the same scope.
+func patroniScopeFromPG(p *Plan) {
+	for _, n := range p.Nodes {
+		var pg, pat *Component
+		for _, c := range n.Components {
+			switch c.Keyword {
+			case "postgresql", "percona-postgresql":
+				pg = c
+			case "patroni":
+				pat = c
+			}
+		}
+		if pg != nil && pat != nil && pg.typed["cluster"] && !pat.typed["cluster"] {
+			pat.Options["cluster"] = pg.Options["cluster"]
+		}
+	}
+}
+
+// credentialSources are tools that log in to a database server on
+// another node (or their own): the option naming it ("" for the tool's
+// own node) and the server keywords.
+var credentialSources = map[string]struct {
+	ref     string
+	servers []string
+}{
+	"sysbench":             {"mysql", append([]string{"percona-proxysql"}, mysqlServers...)},
+	"percona-proxysql":     {"master", mysqlServers},
+	"percona-orchestrator": {"master", mysqlServers},
+	"barman":               {"source", []string{"postgresql", "percona-postgresql"}},
+}
+
+var mysqlServers = []string{"percona-server", "mysql", "mariadb", "percona-xtradb-cluster", "alisql", "mydb"}
+
+// inheritCredentials gives a tool the user and password of the server it
+// logs in to, unless they were typed: with ps:8.4,password=foo, sysbench
+// on the node must not try the default password.
+func inheritCredentials(p *Plan) {
+	byName := map[string]*Node{}
+	for _, n := range p.Nodes {
+		byName[n.Name] = n
+	}
+	// Twice: sysbench through ProxySQL takes what ProxySQL took from its
+	// server, wherever the nodes sit in the command.
+	for range 2 {
+		inheritOnce(p, byName)
+	}
+}
+
+func inheritOnce(p *Plan, byName map[string]*Node) {
+	for _, n := range p.Nodes {
+		for _, c := range n.Components {
+			src, ok := credentialSources[c.Keyword]
+			if !ok {
+				continue
+			}
+			target := n
+			if src.ref != "" {
+				if v := c.Options[src.ref]; v != "" {
+					name, _, _ := strings.Cut(v, ":")
+					name, _, _ = strings.Cut(name, "/")
+					target = byName[name]
+				}
+			}
+			if target == nil {
+				continue
+			}
+			for _, sc := range target.Components {
+				if !slices.Contains(src.servers, sc.Keyword) {
+					continue
+				}
+				for _, k := range []string{"user", "password"} {
+					if v, set := sc.Options[k]; set && !c.typed[k] {
+						c.Options[k] = v
+					}
+				}
+				break
+			}
+		}
+	}
 }
 
 // checkPGMajors rejects a physical PostgreSQL replica of another major
@@ -278,6 +557,9 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 				if !kw.Image {
 					errs.add(CodeUnknownOption, n.Name+": "+kw.Name+" has no image-based deploy",
 						"Drop docker-image (or --fast) to deploy it on a full OS node.")
+				} else if opt := imageUnsupported(kw, t); opt != "" {
+					errs.add(CodeUnknownOption, n.Name+": "+t.Keyword+","+opt+" needs the full OS deploy: the "+kw.Name+" image does not apply it",
+						"Drop docker-image to deploy "+n.Name+" on a full OS node, or drop "+opt+"=.")
 				}
 				image = true
 			} else {
@@ -285,12 +567,33 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 			}
 		}
 		c := buildComponent(n.Name, kw, t, image || kw.Kind == keywords.ImageOnly, defined, o.Keep, errs)
+		if e, ok := c.Options["expose"]; ok && c.typed["expose"] {
+			switch {
+			case kw.Kind == keywords.K8s && kw.Name != "crunchy-postgres-operator":
+				errs.add(CodeUnknownOption, n.Name+": "+t.Keyword+",expose: only crunchy exposes its service from Kubernetes",
+					"Reach the cluster with dblaunch exec, or kubectl port-forward from dblaunch shell.")
+			case kw.Kind != keywords.K8s && e == "":
+				errs.add(CodeUnknownOption, n.Name+": "+t.Keyword+",expose needs a port: expose=3306 or expose=13306:3306", "")
+			}
+		}
 		if e, ok := c.Options["expose"]; ok && e != "" && !image {
 			n.Expose = append(n.Expose, e)
 		}
 		n.Components = append(n.Components, c)
 	}
 	for _, c := range n.Components {
+		if (c.Keyword == "percona-server-mongodb" || c.Keyword == "mongodb") && c.typed["role"] {
+			switch r := c.Options["role"]; {
+			case r != "shard" && r != "cfg":
+				errs.add(CodeUnknownOption, n.Name+": role="+r+": a MongoDB node is role=shard or role=cfg", "Leave role= out for a plain replica set.")
+			case c.Options["replica-set"] == "":
+				errs.add(CodeUnknownOption, n.Name+": role="+r+" needs replica-set=: shards and config servers are replica sets", "Add replica-set=rs0 (or cfg for the config servers).")
+			}
+		}
+		if c.Keyword == "ldap-master" && hasKeyword(n, "mongodb") {
+			errs.add(CodeUnknownOption, n.Name+": ldap-master on MongoDB Community: LDAP logins are a Percona Server for MongoDB feature",
+				"Use psmdb instead of mongodb on "+n.Name+".")
+		}
 		if c.Keyword == "ldap-master" && c.Has("native") && !hasPSMDB(n) {
 			errs.add(CodeUnknownOption, n.Name+": ldap-master:...,native needs psmdb on the node",
 				"Native LDAP is a Percona Server for MongoDB feature. Without native, ldap-master works with any database.")
@@ -316,7 +619,48 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 	return n
 }
 
-// fastNode reports whether every keyword of a node can run from an image.
+// imageOptions are the options the image-based deploy of a database
+// applies, besides version=, expose= and the image options (docker-image,
+// memory...). Any other option needs the full OS deploy: --fast deploys
+// such a node on a full OS, and docker-image refuses it, rather than
+// accept an option and ignore it. Keywords not listed apply every option.
+var imageOptions = map[string][]string{
+	"percona-server":         {"master", "password", "server-id", "group-replication", "nogtid"},
+	"mysql":                  {"master", "password", "server-id", "group-replication", "nogtid"},
+	"mariadb":                {"master", "password"},
+	"postgresql":             {"master", "password", "wal", "logical-db", "opts-file"},
+	"percona-postgresql":     {"master", "password", "wal", "logical-db", "opts-file"},
+	"percona-server-mongodb": {"master", "password", "user", "replica-set", "role"},
+	"mongodb":                {"master", "password", "user", "replica-set", "role"},
+}
+
+// imageUnsupported returns the first option of t the image-based deploy
+// of kw would ignore, or "".
+func imageUnsupported(kw *keywords.Keyword, t dsl.Token) string {
+	allowed, listed := imageOptions[kw.Name]
+	if !listed {
+		return ""
+	}
+	for _, o := range t.Options {
+		name := o.Name
+		if a, ok := keywords.OptionAliases[name]; ok {
+			name = a
+		}
+		if name == "version" || name == "expose" || slices.Contains(allowed, name) {
+			continue
+		}
+		if _, isImage := kw.Option(name, true); isImage {
+			if _, isOS := kw.Option(name, false); !isOS {
+				continue // docker-image, memory, cpus...
+			}
+		}
+		return name
+	}
+	return ""
+}
+
+// fastNode reports whether every keyword of a node can run from an image,
+// with every option it was given.
 func fastNode(dn dsl.Node) bool {
 	for _, t := range dn.Tokens {
 		kw, ok := keywords.Lookup(t.Keyword)
@@ -330,7 +674,7 @@ func fastNode(dn dsl.Node) bool {
 		if kw.Name == "coroot-client" {
 			continue
 		}
-		if !kw.Image {
+		if !kw.Image || imageUnsupported(kw, t) != "" {
 			return false
 		}
 	}
@@ -364,6 +708,30 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 				c.Spec, rest = first, more
 			}
 		}
+		// Options may follow the node list: pgbouncer:node0,password=foo.
+		var parts []string
+		for _, p := range strings.Split(rest, ",") {
+			name, val, isOpt := strings.Cut(p, "=")
+			if !isOpt {
+				parts = append(parts, p)
+				continue
+			}
+			if _, ok := kw.Option(name, false); !ok {
+				errs.add(CodeUnknownOption, fmt.Sprintf("%s: %s: unknown option %s=", node, kw.Name, name),
+					"Its options: "+strings.Join(kw.OptionNames(false), ", "))
+				continue
+			}
+			if name == "version" {
+				c.Spec = val
+				continue
+			}
+			if c.typed == nil {
+				c.typed = map[string]bool{}
+			}
+			c.typed[name] = true
+			c.Options[name] = val
+		}
+		rest = strings.Join(parts, ",")
 		c.Nodes, c.Refs = parseNodeList(node, kw.Name, rest, defined, keep, errs)
 		return c
 	}
@@ -400,6 +768,10 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 			c.Image = opt.Value
 			continue
 		}
+		if c.typed == nil {
+			c.typed = map[string]bool{}
+		}
+		c.typed[name] = true
 		c.Options[name] = val
 		if def.Kind == keywords.NodeRef || isNodeValued(name) {
 			if r, ok := parseRef(node, name, val, defined, keep, errs); ok {
@@ -525,10 +897,13 @@ func xtrabackupSeries(n *Node) string {
 		if c.Release == nil {
 			return ""
 		}
+		// XtraBackup 2.4 backs up 5.6 and 5.7; from 8.0 on, each server
+		// series has its own (8.1, 8.2 and 8.3 too). A series without one,
+		// such as MySQL 9.1, fails to resolve rather than get another.
 		switch v := c.Release.Series; {
-		case strings.HasPrefix(v, "5.7"):
+		case strings.HasPrefix(v, "5.6"), strings.HasPrefix(v, "5.7"):
 			return "2.4"
-		case strings.HasPrefix(v, "8.0"), strings.HasPrefix(v, "8.4"), strings.HasPrefix(v, "9.7"):
+		case len(v) >= 3 && (v[0] == '8' || v[0] == '9'):
 			return v[:3]
 		}
 		return ""
@@ -606,3 +981,12 @@ func hasPSMDB(n *Node) bool {
 
 // Has reports whether an option or flag was set.
 func (c *Component) Has(name string) bool { _, ok := c.Options[name]; return ok }
+
+func hasKeyword(n *Node, kw string) bool {
+	for _, c := range n.Components {
+		if c.Keyword == kw {
+			return true
+		}
+	}
+	return false
+}

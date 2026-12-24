@@ -71,7 +71,7 @@ func mysqlTopology(x *Ctx, src string) (srcKw string, replicas, deps []string) {
 	deps = append(deps, StepID(src, sc.Keyword, "configure"))
 	for _, n := range x.Plan.Nodes {
 		rc := componentOf(n, isMySQLServer)
-		if rc == nil || rc.Get("master") != src || rc.Has("galera") || rc.Has("group-replication") || isRouterNode(rc) {
+		if rc == nil || asyncReplicaOf(n, src) != rc {
 			continue
 		}
 		replicas = append(replicas, n.Name)
@@ -114,11 +114,14 @@ done
 		return
 	}
 	srcKw, replicas, deps := mysqlTopology(x, src)
-	if srcKw == "" {
+	if srcKw == "" || componentOf(x.Node(src), isMySQLServer).Get("start-db") == "0" {
 		g.Add(engine.Step{ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)},
-			Run: func(context.Context) error { return fmt.Errorf("%s runs no MySQL server for ProxySQL", src) }})
+			Run: func(context.Context) error {
+				return noServerErr(x, src, "ProxySQL")
+			}})
 		return
 	}
+	servers := append([]string{src}, replicas...)
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: append(deps, BootStep(n.Name)), Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
@@ -132,11 +135,18 @@ CREATE USER IF NOT EXISTS 'repl'@'%%' IDENTIFIED BY %[1]s;
 GRANT REPLICATION CLIENT ON *.* TO 'repl'@'%%';
 DBLAUNCH_SQL2
 `, sqlString(pass))
-			if _, err := x.Exec(ctx, src, mon); err != nil {
+			// The topology as it is now: on a rerun (playbook) after a
+			// failover or switchover, the primary may not be src.
+			primary := mysqlCurrentPrimary(ctx, x, src, servers)
+			readers := without(servers, primary)
+			if _, err := x.Exec(ctx, primary, mon); err != nil {
 				return err
 			}
-			for _, r := range replicas {
-				if _, err := x.Exec(ctx, r, "mysql -e 'SET GLOBAL read_only=1'"); err != nil {
+			for _, r := range readers {
+				if _, err := x.Exec(ctx, r, readOnlyScript); err != nil {
+					if _, down := x.Exec(ctx, r, "mysql -N -e 'SELECT 1'"); down != nil {
+						continue // an old primary that is down: ProxySQL shuns it
+					}
 					return err
 				}
 			}
@@ -148,8 +158,8 @@ DBLAUNCH_SQL2
 			sql.WriteString("DELETE FROM mysql_users; DELETE FROM mysql_servers; DELETE FROM mysql_replication_hostgroups; DELETE FROM mysql_query_rules;\n")
 			fmt.Fprintf(&sql, "INSERT INTO mysql_users (username, password, default_hostgroup) VALUES (%s, %s, 1);\n", sqlString(user), sqlString(pass))
 			sql.WriteString("INSERT INTO mysql_replication_hostgroups (writer_hostgroup, reader_hostgroup, comment) VALUES (1, 2, 'dblaunch');\n")
-			fmt.Fprintf(&sql, "INSERT INTO mysql_servers (hostgroup_id, hostname, port) VALUES (1, %s, 3306);\n", sqlString(src))
-			for _, r := range replicas {
+			fmt.Fprintf(&sql, "INSERT INTO mysql_servers (hostgroup_id, hostname, port) VALUES (1, %s, 3306);\n", sqlString(primary))
+			for _, r := range readers {
 				fmt.Fprintf(&sql, "INSERT INTO mysql_servers (hostgroup_id, hostname, port) VALUES (2, %s, 3306);\n", sqlString(r))
 			}
 			sql.WriteString("INSERT INTO mysql_query_rules (rule_id, active, match_digest, destination_hostgroup, apply) VALUES (1, 1, '^SELECT .* FOR UPDATE', 1, 1), (2, 1, '^SELECT .*', 2, 1);\n")
@@ -160,12 +170,51 @@ DBLAUNCH_SQL2
 			if _, err := x.Exec(ctx, n.Name, script); err != nil {
 				return err
 			}
-			return proxysqlVerify(ctx, x, n.Name, c, src, replicas)
+			return proxysqlVerify(ctx, x, n.Name, c, primary, readers)
 		},
 	})
 }
 
-// proxysqlVerify proves writes reach the source and reads a replica
+// noServerErr explains why src cannot serve a proxy or a tool.
+func noServerErr(x *Ctx, src, tool string) error {
+	if sc := componentOf(x.Node(src), isMySQLServer); sc != nil {
+		return fmt.Errorf("%s has start-db=0: its MySQL server does not run for %s", src, tool)
+	}
+	return fmt.Errorf("%s runs no MySQL server for %s", src, tool)
+}
+
+// readOnlyScript makes a replica read-only for good: ProxySQL's
+// mysql_replication_hostgroups moves a server with read_only off to the
+// writer hostgroup, which SET GLOBAL alone does after a restart. SET
+// PERSIST on MySQL 8.0+; MySQL 5.7 and MariaDB have no SET PERSIST and get
+// read_only=1 in an option file next to dbLaunch's.
+const readOnlyScript = `mysql -e 'SET PERSIST read_only=1' 2>/dev/null && exit 0
+mysql -e 'SET GLOBAL read_only=1' || exit 1
+d=
+for f in /etc/mysql/mysql.conf.d/zz-dblaunch.cnf /etc/mysql/mariadb.conf.d/zz-dblaunch.cnf /etc/mysql/conf.d/zz-dblaunch.cnf /etc/my.cnf.d/zz-dblaunch.cnf; do
+  [ -f "$f" ] && { d=$(dirname "$f"); break; }
+done
+if [ -z "$d" ]; then
+  for c in /etc/mysql/conf.d /etc/my.cnf.d /etc/mysql/mariadb.conf.d; do [ -d "$c" ] && { d=$c; break; }; done
+fi
+[ -n "$d" ] || { echo "no option file directory for read_only=1"; exit 1; }
+printf '[mysqld]
+read_only=1
+' > "$d/zz-dblaunch-read-only.cnf"
+`
+
+// without returns list without s.
+func without(list []string, s string) []string {
+	var out []string
+	for _, l := range list {
+		if l != s {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// proxysqlVerify proves writes reach the primary and reads a replica
 // through port 6033.
 func proxysqlVerify(ctx context.Context, x *Ctx, node string, c *plan.Component, src string, replicas []string) error {
 	q := fmt.Sprintf("MYSQL_PWD=%s mysql -h127.0.0.1 -P6033 -u%s -N", shellQuote(c.Get("password")), shellQuote(c.Get("user")))
@@ -197,8 +246,10 @@ func proxysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		}}}
 	}
 	_, replicas, _ := mysqlTopology(x, src)
+	servers := append([]string{src}, replicas...)
 	return []Check{{Name: "queries through 6033 reach the writer and the readers", Run: func(ctx context.Context) error {
-		return proxysqlVerify(ctx, x, n.Name, c, src, replicas)
+		primary := mysqlCurrentPrimary(ctx, x, src, servers)
+		return proxysqlVerify(ctx, x, n.Name, c, primary, without(servers, primary))
 	}}}
 }
 
@@ -225,9 +276,11 @@ func orchestratorSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component)
 	if src != "" {
 		var srcKw string
 		srcKw, replicas, deps = mysqlTopology(x, src)
-		if srcKw == "" {
+		if srcKw == "" || componentOf(x.Node(src), isMySQLServer).Get("start-db") == "0" {
 			g.Add(engine.Step{ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)},
-				Run: func(context.Context) error { return fmt.Errorf("%s runs no MySQL server for Orchestrator", src) }})
+				Run: func(context.Context) error {
+					return noServerErr(x, src, "Orchestrator")
+				}})
 			return
 		}
 		deps = append(deps, BootStep(n.Name))

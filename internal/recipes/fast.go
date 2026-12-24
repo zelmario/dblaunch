@@ -271,7 +271,7 @@ chmod 600 /root/.my.cnf
 	})
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
-		Run: func(ctx context.Context) error { return mysqlVerifyReplication(ctx, x, src, n.Name) },
+		Run: func(ctx context.Context) error { return mysqlVerifyCurrent(ctx, x, n.Name, src) },
 	})
 }
 
@@ -334,7 +334,7 @@ chmod 600 /root/.my.cnf
 	})
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
-		Run: func(ctx context.Context) error { return mysqlVerifyReplication(ctx, x, src, n.Name) },
+		Run: func(ctx context.Context) error { return mysqlVerifyCurrent(ctx, x, n.Name, src) },
 	})
 }
 
@@ -367,9 +367,9 @@ if [ ! -s "$d/PG_VERSION" ]; then
   chmod 700 "$d"
 fi
 for e in /usr/local/bin/docker-entrypoint.sh /docker-entrypoint.sh /entrypoint.sh; do
-  [ -x "$e" ] && exec "$e" postgres %[3]s
+  [ -x "$e" ] && exec "$e" postgres %[3]s "$@"
 done
-exec postgres %[3]s
+exec postgres %[3]s "$@"
 `, src, n.Name, shellJoin(conf))
 	return env, []string{"--entrypoint", "/bin/sh"}, []string{"-c", script}
 }
@@ -562,9 +562,9 @@ chmod 400 "$kf"; [ "$(id -u)" = 0 ] && chown "$u" "$kf"
 		mongod = strings.Replace(mongod, "/etc/dblaunch-keyfile", "$kf", 1)
 	}
 	script += `for e in /usr/local/bin/docker-entrypoint.sh /entrypoint.sh /docker-entrypoint.sh; do
-  [ -x "$e" ] && exec "$e" ` + mongod + `
+  [ -x "$e" ] && exec "$e" ` + mongod + ` "$@"
 done
-exec ` + mongod + "\n"
+exec ` + mongod + " \"$@\"\n"
 	return nil, []string{"--entrypoint", "/bin/sh"}, []string{"-c", script}
 }
 
@@ -595,25 +595,31 @@ echo "mongod is not listening on 27017"; exit 1
 				}
 				// anydbver's image mode logged in as admin with the default
 				// MySQL password; keep that login working too.
-				script := mongosh(uri, `try { db.getSiblingDB("admin").createUser({user: "admin", pwd: "`+keywords.DefaultPassword+`", roles: ["root"]}); }
-catch (e) { if (e.code !== 51003) throw e; }`)
+				// Only a primary takes the user: a rerun after a failover
+				// finds this node a secondary, and the user already exists.
+				script := mongosh(uri, `if (db.hello().isWritablePrimary) {
+try { db.getSiblingDB("admin").createUser({user: "admin", pwd: "`+keywords.DefaultPassword+`", roles: ["root"]}); }
+catch (e) { if (e.code !== 51003) throw e; } }`)
 				_, err := x.Exec(ctx, n.Name, script)
 				return err
 			},
 		})
 		return
 	}
-	srcComp := mongoComponent(x.Node(src))
-	if srcComp == nil {
+	// master= may name a secondary: the set's first member initiates it,
+	// and rs.add goes to whoever is primary through the set's address.
+	root := mongoRoot(x, n.Name)
+	srcComp := mongoComponent(x.Node(root))
+	if srcComp == nil || root == n.Name {
 		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Deps: []string{configure},
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no MongoDB server to join", src) }})
 		return
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Timeout: 3 * time.Minute,
-		Deps: []string{configure, StepID(src, srcComp.Keyword, "initiate")},
+		Deps: []string{configure, StepID(root, srcComp.Keyword, "initiate")},
 		Run: func(ctx context.Context) error {
-			if _, err := x.Exec(ctx, src, mongoAddScript(n.Name, user, pass)); err != nil {
+			if _, err := x.Exec(ctx, root, mongoAddMemberScript(n.Name, rs, root, user, pass)); err != nil {
 				return err
 			}
 			_, err := x.Exec(ctx, n.Name, mongoWaitSecondaryScript(n.Name, user, pass))

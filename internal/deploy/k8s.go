@@ -79,6 +79,7 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 	g.Add(engine.Step{ID: boot, Node: n.Name, Deps: bootDeps, Run: func(context.Context) error { return nil }})
 
 	infra := []string{boot}
+	pmm := "" // the k8s-pmm step: operators wait for it to wire PMM in
 	for _, c := range n.Components {
 		c := c
 		switch c.Keyword {
@@ -91,11 +92,12 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 			id := k8sStepID(n, c, "install")
 			g.Add(engine.Step{ID: id, Node: n.Name, Deps: []string{boot}, Timeout: 15 * time.Minute,
 				Run: func(ctx context.Context) error {
-					if err := k8s.InstallPMM(ctx, kc, c); err != nil {
+					if err := k8s.InstallPMM(ctx, kc, c, n.Components); err != nil {
 						return err
 					}
 					return k8s.PMMReady(ctx, kc)
 				}})
+			pmm = id
 		case "k8s-pmm-ha":
 			id := k8sStepID(n, c, "install")
 			g.Add(engine.Step{ID: id, Node: n.Name, Deps: []string{boot}, Timeout: 45 * time.Minute,
@@ -158,8 +160,13 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 			// The standby restores from the primary's first full backup.
 			deps = append(deps, k8sStepID(n, primary, "ready"))
 		}
+		monitored := pmm != "" && k8s.PMMMonitored(c)
+		if monitored {
+			// The PMM credential is made through PMM's API before the CR.
+			deps = append(deps, pmm)
+		}
 		g.Add(engine.Step{ID: install, Node: n.Name, Deps: deps, Timeout: 15 * time.Minute,
-			Run: func(ctx context.Context) error { return k8s.InstallOperator(ctx, kc, c, t) }})
+			Run: func(ctx context.Context) error { return k8s.InstallOperator(ctx, kc, c, t, monitored) }})
 		g.Add(engine.Step{ID: k8sStepID(n, c, "ready"), Node: n.Name, Deps: []string{install}, Timeout: 45 * time.Minute,
 			Run: func(ctx context.Context) error {
 				// Three operators on a loaded 8 CPU laptop took 17 to 19
@@ -173,7 +180,13 @@ func addK8sNode(g *engine.Graph, n *plan.Node, o Options) error {
 						return err
 					}
 				}
-				return k8s.Query(ctx, kc, c)
+				if err := k8s.Query(ctx, kc, c); err != nil {
+					return err
+				}
+				if monitored {
+					return k8s.WaitPMMServices(ctx, kc, c, 10*time.Minute)
+				}
+				return nil
 			}})
 		if c.Get("sql") != "" {
 			g.Add(engine.Step{ID: k8sStepID(n, c, "sql"), Node: n.Name, Deps: []string{k8sStepID(n, c, "ready")}, Timeout: 30 * time.Minute,
@@ -194,6 +207,10 @@ type k8sCheck struct {
 func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 	kc := kubeconfigOf(s, n)
 	var out []k8sCheck
+	pmm := false
+	for _, c := range n.Components {
+		pmm = pmm || c.Keyword == "k8s-pmm"
+	}
 	for _, c := range n.Components {
 		c := c
 		switch c.Keyword {
@@ -237,12 +254,17 @@ func k8sChecks(s docker.Scope, n *plan.Node) []k8sCheck {
 				continue
 			}
 			ns, name := k8s.Namespace(c), k8s.ClusterNameOf(c)
-			out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("%s in %s is ready and answers a query", name, ns), func(ctx context.Context) error {
+			out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("%s in %s is ready and answers a query%s", name, ns, dbVersionNote(c)), func(ctx context.Context) error {
 				if err := k8s.WaitReady(ctx, kc, c, 30*time.Second); err != nil {
 					return err
 				}
 				return k8s.Query(ctx, kc, c)
 			}, 0})
+			if pmm && k8s.PMMMonitored(c) {
+				out = append(out, k8sCheck{c.Keyword, fmt.Sprintf("PMM Server lists the services of %s in %s", name, ns), func(ctx context.Context) error {
+					return k8s.WaitPMMServices(ctx, kc, c, 2*time.Minute)
+				}, 3 * time.Minute})
+			}
 			t, err := k8sTarget(n, c)
 			switch {
 			case err != nil:
@@ -310,3 +332,10 @@ func standbySource(n *plan.Node, c *plan.Component) *plan.Component {
 }
 
 func isCertManagerStep(id string) bool { return strings.Contains(id, "/cert-manager/") }
+
+func dbVersionNote(c *plan.Component) string {
+	if v := c.Get("db-version"); v != "" {
+		return ", and runs " + v
+	}
+	return ""
+}

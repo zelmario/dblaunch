@@ -195,6 +195,11 @@ func componentVersion(c *plan.Component) string {
 func inspectNode(ctx context.Context, ctr, network string) (ip, st string, ports map[string]string) {
 	out, err := docker.Run(ctx, "inspect", "-f", "{{json .State.Status}}|{{json .NetworkSettings}}", ctr)
 	if err != nil {
+		if strings.Contains(err.Error(), "No such object") || strings.Contains(err.Error(), "No such container") {
+			// The deploy failed before creating it, or it was removed:
+			// info must not offer logins to a node that is not there.
+			return "", "not created", nil
+		}
 		return "", "", nil
 	}
 	status, settings, _ := strings.Cut(strings.TrimSpace(out), "|")

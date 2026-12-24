@@ -95,7 +95,12 @@ func mariadbConfig(n *plan.Node, c *plan.Component, members []string, galera boo
 func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
-	sqlLoadSteps(g, x, n, c, []string{configure})
+	// start-db=0 leaves the server stopped: no load, replication or
+	// cluster check.
+	running := c.Get("start-db") != "0"
+	if running {
+		sqlLoadSteps(g, x, n, c, append([]string{configure}, mysqlLoadDeps(x, n.Name)...))
+	}
 	galera := mariadbInGalera(x.Plan, n, c)
 	var root string
 	var members []string
@@ -118,6 +123,9 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		},
 	})
 	if galera {
+		if !running {
+			return
+		}
 		g.Add(engine.Step{
 			ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: []string{configure}, Timeout: 2 * time.Minute,
 			Run: func(ctx context.Context) error { return pxcVerify(ctx, x, n.Name, root, members) },
@@ -125,7 +133,7 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	src := c.Get("master")
-	if src == "" || c.Get("start-db") == "0" {
+	if src == "" || !running {
 		return
 	}
 	srcComp := componentOf(x.Node(src), isMariaDB)
@@ -135,6 +143,13 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	replicate := StepID(n.Name, c.Keyword, "replicate")
+	if srcComp.Get("start-db") == "0" {
+		g.Add(engine.Step{ID: replicate, Node: n.Name, Deps: []string{configure},
+			Run: func(context.Context) error {
+				return fmt.Errorf("%s has start-db=0: its server does not run, so %s cannot replicate from it", src, n.Name)
+			}})
+		return
+	}
 	g.Add(engine.Step{
 		ID: replicate, Node: n.Name, Timeout: 2 * time.Minute,
 		Deps: []string{configure, StepID(src, srcComp.Keyword, "configure")},
@@ -142,7 +157,7 @@ func mariadbSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	})
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
-		Run: func(ctx context.Context) error { return mysqlVerifyReplication(ctx, x, src, n.Name) },
+		Run: func(ctx context.Context) error { return mysqlVerifyCurrent(ctx, x, n.Name, src) },
 	})
 }
 
@@ -201,8 +216,8 @@ fail() { systemctl status "$svc" --no-pager -l 2>/dev/null | tail -15; journalct
 }
 
 func mariadbReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
-	if replicating(ctx, x, replica, `mysql --vertical -e "SHOW SLAVE STATUS"`) {
-		return nil // a rerun (playbook) of a replica that already works
+	if wired, err := mysqlReplicaWired(ctx, x, replica, src); err != nil || wired {
+		return err
 	}
 	pos := "MASTER_USE_GTID=slave_pos"
 	if c.Has("nogtid") {
@@ -221,7 +236,7 @@ func mariadbReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.
 	if _, err := x.Exec(ctx, replica, "mysql <<'DBLAUNCH_SQL'\n"+sql+"\nDBLAUNCH_SQL\n"); err != nil {
 		return err
 	}
-	return waitFor(ctx, 90*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+	err := waitFor(ctx, 90*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, replica, `mysql --vertical -e "SHOW SLAVE STATUS"`)
 		if err != nil {
 			return false, "", err
@@ -232,6 +247,11 @@ func mariadbReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.
 		}
 		return false, fmt.Sprintf("io=%s sql=%s %s", io, sqlRun, lastErr), nil
 	})
+	if err != nil {
+		return err
+	}
+	_, err = x.Exec(ctx, replica, "touch "+replicaMarker)
+	return err
 }
 
 func mariadbChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
@@ -248,8 +268,8 @@ func mariadbChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 			Run: func(ctx context.Context) error { return pxcVerify(ctx, x, n.Name, root, members) }})
 	}
 	if src := c.Get("master"); src != "" {
-		checks = append(checks, Check{Name: "a write on " + src + " reaches " + n.Name, Run: func(ctx context.Context) error {
-			return mysqlVerifyReplication(ctx, x, src, n.Name)
+		checks = append(checks, Check{Name: "replica threads run and a write on the current primary reaches " + n.Name, Run: func(ctx context.Context) error {
+			return mysqlVerifyCurrent(ctx, x, n.Name, src)
 		}})
 	}
 	return checks

@@ -24,6 +24,9 @@ write reaching each replica, replica set membership. Exit code 4 when a
 check fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := needDocker(cmd.Context()); err != nil {
+				return err
+			}
 			ns, err := state.Load(dataDir(), g.scope())
 			if errors.Is(err, state.ErrNone) {
 				return exitf(plan.CodeError, "Error: nothing was deployed in namespace %s from this host", g.scope().Namespace)
@@ -39,7 +42,15 @@ check fails.`,
 				}
 			}
 			if g.json {
-				_ = g.printJSON(map[string]any{"namespace": ns.Namespace, "ok": failed == 0, "checks": res})
+				code := 0
+				if failed > 0 {
+					code = plan.CodeDeployFailed
+				}
+				_ = g.printJSON(map[string]any{"namespace": ns.Namespace, "ok": failed == 0, "code": code, "checks": res})
+				if failed > 0 {
+					// The document above reports the failure: one JSON document.
+					return &ExitError{Code: code, Err: fmt.Errorf("")}
+				}
 			} else {
 				tw := tabwriter.NewWriter(g.stdout, 0, 4, 2, ' ', 0)
 				for _, r := range res {

@@ -51,10 +51,11 @@ func (s mongosSet) seed() string {
 }
 
 // mongoMemberStep is the step after which a node's mongod is a working
-// member of its replica set.
+// member of its replica set, or "" when the node runs no mongod.
 func mongoMemberStep(x *Ctx, name string) string {
-	c := mongoComponent(x.Node(name))
-	if c == nil {
+	n := x.Node(name)
+	c := mongoComponent(n)
+	if !mongodRuns(n, c) {
 		return ""
 	}
 	if c.Get("replica-set") != "" && c.Get("master") != "" {
@@ -121,10 +122,8 @@ a.grantRolesToUser(` + fmt.Sprintf("%q", user) + `, ["pbmAnyAction"]);`)
 }
 
 func mongosStartScript(x *Ctx, cfg mongosSet) string {
-	return fmt.Sprintf(`u=mongod; id mongod >/dev/null 2>&1 || u=mongodb
+	return mongoKeyfileScript("/etc/mongos-keyfile", mongoKeyfile(x.Scope.Namespace, cfg.Name)) + fmt.Sprintf(`u=mongod; id mongod >/dev/null 2>&1 || u=mongodb
 logdir=/var/log/mongo; [ -d $logdir ] || logdir=/var/log/mongodb
-printf '%%s\n' %[1]s > /etc/mongos-keyfile
-chown $u: /etc/mongos-keyfile; chmod 400 /etc/mongos-keyfile
 cat > /etc/mongos.conf <<DBLAUNCH_CONF
 # Written by dblaunch.
 systemLog:
@@ -137,7 +136,7 @@ net:
 security:
   keyFile: /etc/mongos-keyfile
 sharding:
-  configDB: %[2]s
+  configDB: %[1]s
 DBLAUNCH_CONF
 cat > /etc/systemd/system/mongos.service <<DBLAUNCH_UNIT
 [Unit]
@@ -158,7 +157,7 @@ systemctl daemon-reload
 systemctl enable --now mongos >/dev/null 2>&1 || { journalctl -u mongos --no-pager | tail -20; exit 1; }
 for i in $(seq 1 1200); do (exec 3<>/dev/tcp/127.0.0.1/27017) 2>/dev/null && exit 0; sleep 0.1; done
 echo "mongos is not listening on 27017"; tail -20 $logdir/mongos.log; exit 1
-`, shellQuote(mongoKeyfile(x.Scope.Namespace, cfg.Name)), cfg.seed())
+`, cfg.seed())
 }
 
 // mongosVerify proves the router lists every shard and that a hashed

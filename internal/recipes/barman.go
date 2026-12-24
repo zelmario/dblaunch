@@ -155,7 +155,7 @@ runuser -u barman -- barman show-server %[2]s | awk '$1=="incoming_wals_director
 			restart := `systemctl restart "$SVC"`
 			if sn := x.Node(src); sn != nil && hasKeyword(sn, "patroni") {
 				// Patroni runs PostgreSQL there, not its systemd unit.
-				restart = "patronictl -c /etc/patroni/patroni.yml restart " + shellQuote(patroniComponent(sn).Get("cluster")) + " " + shellQuote(src) + " --force >/dev/null"
+				restart = "patronictl -c /etc/patroni/patroni.yml restart " + shellQuote(patroniScope(x, src)) + " " + shellQuote(src) + " --force >/dev/null"
 			}
 			_, err = x.Exec(ctx, src, pgEnv(maj)+psql(fmt.Sprintf("ALTER SYSTEM SET archive_mode = on;\nALTER SYSTEM SET archive_command = %s;", sqlString(archive)))+
 				restart+`

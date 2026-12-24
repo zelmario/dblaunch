@@ -77,3 +77,25 @@ pg-opts-file        | pg:17,opts-file=files/pg-opts.conf node1 pg:17,master=node
 ppg-opts-file-jammy | os:jammy ppg:17,opts-file=files/pg-opts.conf
 patroni-opts-file   | ppg:17,opts-file=files/pg-opts.conf patroni node1 ppg:17,master=node0,opts-file=files/pg-opts.conf patroni:master=node0
 pg-version-option   | pg,version=16.4 node1 ppg,version=17.5,master=node0,wal=logical
+# 0.3.10 deep review: topologies that were broken and now have a test.
+patroni-plain-replica-barman | ppg:17 patroni node1 ppg:17,master=node0 patroni:master=node0 node2 ppg:17,master=node0 node3 barman:latest,source=node0
+haproxy-pg-patroni     | ppg:17 patroni node1 ppg:17,master=node0 patroni:master=node0 node2 haproxy-pg:node0,node1
+haproxy-pg-implied     | pg:17 node1 pg:17,master=node0 node2 haproxy-pg:node0,node1
+pg-replica-sql         | pg:17,sql=https://raw.githubusercontent.com/zelmario/dblaunch/main/internal/corpus/files/pg-load.sql node1 pg:17,master=node0,sql=https://raw.githubusercontent.com/zelmario/dblaunch/main/internal/corpus/files/pg-load.sql
+pg-logical-sql         | pg:17,sql=https://raw.githubusercontent.com/zelmario/dblaunch/main/internal/corpus/files/pg-load.sql node1 pg:17,master=node0,logical-db=postgres
+ppg-tde-logical        | ppg:17,tde node1 ppg:17,tde,master=node0,logical-db=postgres
+ppg-tde-preload-opts   | ppg:17,tde,opts-file=files/pg-preload.conf node1 ppg:17,tde,master=node0
+patroni-kerberos       | kerberos os:jammy node1 os:jammy ppg:17,kerberos-server=node0 patroni node2 os:jammy ppg:17,master=node1,kerberos-server=node0 patroni:master=node1
+patroni-ldap           | ldap node1 ldap-master:node0 ppg:17 patroni node2 ldap-master:node0 ppg:17,master=node1 patroni:master=node1
+patroni-scope-from-pg  | ppg:17,cluster=prod patroni node1 ppg:17,master=node0,cluster=prod patroni:master=node0
+repmgr-cascade         | pg:17 repmgr node1 pg:17,master=node0 repmgr node2 pg:17,master=node1 repmgr
+ps-nogtid-sql-chain    | ps:8.0,nogtid,sql=https://raw.githubusercontent.com/zelmario/dblaunch/main/internal/corpus/files/mysql-load.sql node1 ps:8.0,master=node0,nogtid node2 ps:8.0,master=node1,nogtid
+ps-nogtid-sysbench     | ps:8.0,nogtid node1 ps:8.0,master=node0,nogtid node2 sysbench:latest,mysql=node0,oltprw
+ps-start-db0           | ps:8.4 node1 ps:8.4,start-db=0
+gr-ldap                | ldap node1 ldap-master:node0 ps:8.4,group-replication node2 ldap-master:node0 ps:8.4,group-replication,master=node1 node3 ps:8.4,group-replication,master=node1
+psmdb-cascade          | psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,master=node0 node2 psmdb:8.0,replica-set=rs0,master=node1
+psmdb-cascade-fast     | --fast psmdb:8.0,replica-set=rs0 node1 psmdb:8.0,replica-set=rs0,master=node0 node2 psmdb:8.0,replica-set=rs0,master=node1
+psmdb-kerberos-ldap    | kerberos os:jammy node1 ldap node2 os:jammy psmdb:8.0,kerberos-server=node0 ldap-master:node1
+psmdb50-ldap-legacy    | ldap node1 ldap-master:node0 psmdb:5.0
+psmdb-ldap-nostart     | ldap node1 ldap-master:node0 psmdb:8.0,start-db=0
+ps-chain-fast          | --fast ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node1

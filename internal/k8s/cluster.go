@@ -124,6 +124,10 @@ func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOp
 		"--kubeconfig-update-default", "--kubeconfig-switch-context"}
 	if o.Version != "" && o.Version != "latest" {
 		args = append(args, "--image", "rancher/k3s:"+o.Version)
+	} else if cg, _ := docker.Run(ctx, "info", "-f", "{{.CgroupVersion}}"); strings.TrimSpace(cg) == "1" {
+		// k3d's default k3s (v1.35 with k3d 5.9) refuses to run its kubelet
+		// on a cgroup v1 host, as some lab hosts still are. v1.31 runs there.
+		args = append(args, "--image", "rancher/k3s:"+K3sCgroupV1)
 	}
 	// Labels let docker-level cleanup (destroy, deploy without --keep)
 	// find the cluster's containers.

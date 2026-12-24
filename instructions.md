@@ -184,7 +184,7 @@ $ dblaunch deploy help percona-server
 |---|---|---|
 | `pgbackrest` | | PostgreSQL backups, to a directory or MinIO |
 | `barman` | | PostgreSQL backups over rsync or streaming |
-| `percona-backup-mongodb` | `pbm` | MongoDB backups, to MinIO or a directory |
+| `percona-backup-mongodb` | `pbm` | MongoDB backups, to MinIO or a directory. Put it on every member of the replica set: PBM needs an agent next to each `mongod` |
 | `percona-xtrabackup` | `pxb` | MySQL hot backups |
 
 ### Monitoring
@@ -204,7 +204,7 @@ $ dblaunch deploy help percona-server
 | `nfs-server` | `nfs` | NFSv4 server exporting `/srv/nfs` |
 | `nfs-client` | | Mounts the export at `/mnt/nfs` (or `mount=`) |
 | `ldap` | | OpenLDAP server |
-| `ldap-master` | `native` | Makes the node an LDAP client; `native` uses PSMDB's own LDAP support |
+| `ldap-master` | | Makes the node an LDAP client: `ldap-master:node1`, or `ldap-master:node1,native` for PSMDB's own LDAP support. MongoDB Community has no LDAP logins: use `psmdb` |
 | `kerberos` | | Samba AD domain controller (Kerberos KDC) |
 
 ### Kubernetes
@@ -220,7 +220,7 @@ $ dblaunch deploy help percona-server
 | `cloudnative-pg-operator` | `k8s-cnpg`, `cnpg` | CloudNativePG |
 | `crunchy-postgres-operator` | `k8s-crunchy`, `crunchy` | Crunchy Postgres for Kubernetes |
 | `k8s-minio` | | MinIO in the cluster |
-| `k8s-pmm` | | PMM Server in the cluster |
+| `k8s-pmm` | | PMM Server in the cluster, monitoring the node's Percona operator clusters |
 | `k8s-pmm-ha` | `pmm-ha` | PMM HA (Tech Preview) |
 
 ### Benchmark
@@ -292,7 +292,7 @@ These are the options you will use most. `dblaunch deploy help <keyword>` lists 
 | Option | Meaning |
 |---|---|
 | `master=nodeN` | Replicate from nodeN (GTID by default) |
-| `nogtid` | Replicate by binary log position |
+| `nogtid` | Replicate by binary log position. Set it on the replica and on its source |
 | `group-replication` | Join a Group Replication cluster (ps, mysql) |
 | `mysql-router` | Run MySQL Router, read-write on 6446, read-only on 6447 |
 | `galera` | Join a Galera cluster (pxc, mariadb) |
@@ -340,8 +340,8 @@ A mongos node runs `psmdb` (for the binaries) plus `mongos-cfg:cfg0/node3,node4`
 | `method=rsync`, `method=streaming-only` | `barman` | How Barman takes backups |
 | `server=nodeN[:port]` | `pmm-client`, `coroot-client`, `nfs-client` | The server to register with or mount |
 | `master=nodeN` | `percona-proxysql`, `percona-orchestrator`, `patroni` | The source or cluster to work with |
-| `mysql=nodeN`, `port=` | `sysbench` | The MySQL server (or proxy) to load |
-| `node0,node1,...` | `haproxy-*`, `pgbouncer` | The backends, as the version part. `pgbouncer:1.26.2,node1` pins PgBouncer too |
+| `mysql=nodeN`, `port=` | `sysbench` | The MySQL server (or proxy) to load. sysbench, ProxySQL, Orchestrator and Barman log in with the `user=` and `password=` of the server they use, unless you give their own |
+| `node0,node1,...` | `haproxy-*`, `pgbouncer` | The backends, as the version part. `pgbouncer:1.26.2,node1` pins PgBouncer too, and options follow the nodes: `pgbouncer:node1,password=foo` |
 
 ### Container options
 
@@ -365,7 +365,7 @@ A mongos node runs `psmdb` (for the binaries) plus `mongos-cfg:cfg0/node3,node4`
 | `replicas=3` | operators | Database pods |
 | `shards=2` | `k8s-psmdb` | Shards (0 for a replica set) |
 | `proxysql` | `k8s-pxc` | ProxySQL instead of HAProxy |
-| `db-version=` | operators | Database image version |
+| `db-version=` | `k8s-pxc`, `k8s-psmdb`, `k8s-pg`, `crunchy`, `k8s-cnpg` | Database image version |
 | `helm` | operators | Install with Percona's Helm charts |
 | `namespace=`, `cluster-name=` | operators | Where and under which name |
 | `s3=https://KEY:SECRET@host/bucket`, `bucket=` | operators | Backup storage other than `k8s-minio` |
@@ -543,7 +543,7 @@ Open `https://localhost:12443` and log in as `admin` / `secret`. PMM 3 listens o
 dblaunch deploy node0 coroot node1 psmdb:latest,replica-set=rs0 coroot-client:server=node0 node2 psmdb:latest,replica-set=rs0,master=node1 coroot-client:server=node0
 ```
 
-The UI listens on 8080, login `admin` / `admin`.
+The UI listens on 8080, login `admin` / `secret`.
 
 ### LDAP and Kerberos
 
@@ -587,7 +587,12 @@ dblaunch deploy k3d crunchy:replicas=2
 
 # PMM in the cluster, monitoring PXC
 dblaunch deploy k3d cert-manager k8s-pmm k8s-pxc:1.20.0,replicas=1
+
+# PMM 3, monitoring PostgreSQL and MongoDB
+dblaunch deploy k3d cert-manager k8s-pmm:3.9.1 k8s-pg:3.1.0,replicas=1 k8s-psmdb:1.23.1,replicas=1
 ```
+
+With `k8s-pmm` on the node, every `k8s-pxc`, `k8s-psmdb`, `k8s-pg` and `k8s-ps` cluster is deployed with its `pmm-client` sidecar enabled and pointed at `monitoring-service.monitoring`. On PMM 3, dbLaunch creates a service account token through PMM's API and puts it in the key the operator reads (`pmmservertoken`, or `PMM_SERVER_TOKEN`). On PMM 2, PXC and PSMDB log in with the admin password, and PG and PS get an API key. `k8s-pmm` without a version deploys PMM 2.42.0, as anydbver does, unless an operator on the node supports PMM 3 only (k8s-pg 3.1.0+, k8s-psmdb 1.24.0+, k8s-ps 0.10.0+): then it deploys PMM 3.9.1. `verify` proves PMM lists each cluster's services.
 
 `dblaunch shell` opens a shell with `kubectl`, `helm` and `k3d`, and `KUBECONFIG` set for the cluster. `dblaunch info` shows each cluster's passwords, read from the operators' secrets, and the `kubectl exec` command to open a client.
 
@@ -629,6 +634,8 @@ dblaunch deploy psmdb:8.0,docker-image,replica-set=rs0 node1 psmdb:8.0,docker-im
 ```
 
 A node with `docker-image` cannot run other keywords, because the image is the node (exit code 5). With `--fast`, nodes whose keywords have no image (pbm, proxysql, pgbouncer) run a real OS instead, and dbLaunch says so.
+
+Images apply fewer options than a full OS: replication (`master=`, `replica-set=`, `role=`, `wal=logical`), `password=`, `group-replication`, `nogtid`, and `opts-file` for PostgreSQL. With `--fast`, a node that uses another option (`user=`, `sql=`, `start-db=0`, `kerberos-server=`, `tde`, `galera`…) runs a real OS, so the option takes effect. With `docker-image`, `plan` refuses it (exit code 8) rather than ignore it.
 
 ## After the deploy: summary, info, exec, verify
 

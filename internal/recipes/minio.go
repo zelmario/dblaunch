@@ -149,6 +149,13 @@ func minioFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []str
 	if p := c.Get("admin-port"); p != "" {
 		args = append(args, "-p", p)
 	}
+	if p := c.Get("port"); p != "" {
+		// port=19000 publishes the S3 API on that host port.
+		if !strings.Contains(p, ":") {
+			p += ":9000"
+		}
+		args = append(args, "-p", p)
+	}
 	server := "minio server /data --console-address :9090 --address :9000"
 	script := "set -e\n"
 	if minioTLS(c) {
@@ -165,7 +172,7 @@ printf '%%s' %s > /root/.minio/certs/CAs/dblaunch-ca.crt
 			server += " --certs-dir /root/.minio/certs"
 		}
 	}
-	script += "exec " + server + "\n"
+	script += "exec " + server + " \"$@\"\n"
 	return env, append(args, "--entrypoint", "/bin/sh"), []string{"-c", script}
 }
 

@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/k8s"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -40,20 +43,57 @@ func mongoImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 	return images.Install{Repo: r.Repo, Repos: perconaDeps(r.Repo), Packages: withKerberosClient(c, o, r.Packages), Post: post}, nil
 }
 
-// keyfiles holds one random keyfile per namespace. Every replica set of
-// a namespace shares it, so shards, config servers and mongos of a
-// sharded cluster authenticate to each other.
-var keyfiles sync.Map
+// keyfiles caches the keyfile of each namespace. Every replica set of a
+// namespace shares it, so shards, config servers and mongos of a sharded
+// cluster authenticate to each other. The key is kept in the data
+// directory: a member added later with deploy --keep, or a playbook run,
+// must use the key the running members already have.
+var (
+	keyfileMu sync.Mutex
+	keyfiles  = map[string]string{}
+)
+
+// mongoKeyfilePath is where the key of a namespace is kept.
+func mongoKeyfilePath(ns string) string {
+	return filepath.Join(k8s.DataDir(), "secrets", "mongodb-"+ns+".keyfile")
+}
 
 func mongoKeyfile(ns, rs string) string {
-	k := ns
-	if v, ok := keyfiles.Load(k); ok {
-		return v.(string)
+	keyfileMu.Lock()
+	defer keyfileMu.Unlock()
+	path := mongoKeyfilePath(ns)
+	if v, ok := keyfiles[path]; ok {
+		return v
 	}
-	b := make([]byte, 96)
-	_, _ = rand.Read(b)
-	v, _ := keyfiles.LoadOrStore(k, base64.StdEncoding.EncodeToString(b))
-	return v.(string)
+	key := ""
+	if b, err := os.ReadFile(path); err == nil {
+		key = strings.TrimSpace(string(b))
+	}
+	// mongod accepts 6 to 1024 base64 characters.
+	if len(key) < 6 || len(key) > 1024 {
+		b := make([]byte, 96)
+		_, _ = rand.Read(b)
+		key = base64.StdEncoding.EncodeToString(b)
+		// Without a data directory the key still works for this deploy.
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+			tmp := path + ".tmp"
+			if os.WriteFile(tmp, []byte(key+"\n"), 0o600) == nil {
+				_ = os.Rename(tmp, path)
+			}
+		}
+	}
+	keyfiles[path] = key
+	return key
+}
+
+// mongoKeyfileScript writes a keyfile for mongod or mongos. A key that is
+// already on the node is kept: the running members of its set use it,
+// and mongod reads the file only at start.
+func mongoKeyfileScript(path, key string) string {
+	return fmt.Sprintf(`[ -s %[1]s ] || printf '%%s\n' %[2]s > %[1]s
+ku=$(id -un mongod 2>/dev/null || id -un mongodb 2>/dev/null || echo root)
+chown "$ku": %[1]s && chmod 400 %[1]s
+`, path, shellQuote(key))
 }
 
 func mongoConfig(c *plan.Component, rs string) string {
@@ -104,13 +144,17 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			return err
 		},
 	})
+	kdc := c.Get("kerberos-server")
+	if kdc != "" {
+		kerberosMongoSteps(g, x, n, c, kdc)
+	}
 	if !start {
 		return
 	}
 	// With kerberos-server=, the keytab step restarts mongod, so it runs
 	// before the node initiates or joins a replica set.
 	ready := configure
-	if c.Get("kerberos-server") != "" {
+	if kdc != "" {
 		ready = StepID(n.Name, c.Keyword, "kerberos")
 	}
 	src := c.Get("master")
@@ -125,23 +169,43 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		})
 		return
 	}
-	srcComp := mongoComponent(x.Node(src))
-	if srcComp == nil {
-		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Deps: []string{ready},
-			Run: func(context.Context) error { return fmt.Errorf("%s runs no MongoDB server to join", src) }})
+	join := StepID(n.Name, c.Keyword, "join")
+	fail := func(err error) {
+		g.Add(engine.Step{ID: join, Node: n.Name, Deps: []string{ready},
+			Run: func(context.Context) error { return err }})
+	}
+	if mongoComponent(x.Node(src)) == nil {
+		fail(fmt.Errorf("%s runs no MongoDB server to join", src))
 		return
 	}
-	joinDeps := []string{ready, StepID(src, srcComp.Keyword, "initiate")}
-	if hasKeyword(x.Node(src), "ldap-master") && srcComp.Get("start-db") != "0" {
-		// The source restarts mongod for LDAP: while it is the only
+	// master= may name any member, also one that joined itself: the
+	// member is added through the first member of the set, which is
+	// initiated first, and rs.add runs on whichever member is primary.
+	root := mongoRoot(x, n.Name)
+	rootNode := x.Node(root)
+	rootComp := mongoComponent(rootNode)
+	switch {
+	case root == "":
+		fail(fmt.Errorf("master= of %s loops and names no first member of replica set %s", n.Name, rs))
+		return
+	case !mongodRuns(rootNode, rootComp):
+		fail(fmt.Errorf("%s, the first member of replica set %s, runs no mongod (start-db=0 or mongos)", root, rs))
+		return
+	case rootComp.Get("replica-set") != rs:
+		fail(fmt.Errorf("%s is in replica set %q, %s in %q: master= must name a member of the same set", n.Name, rs, root, rootComp.Get("replica-set")))
+		return
+	}
+	joinDeps := []string{ready, StepID(root, rootComp.Keyword, "initiate")}
+	if mongoLDAPStep(rootNode, rootComp) {
+		// The first member restarts mongod for LDAP while it is the only
 		// member, so it stays primary and rs.add does not race it.
-		joinDeps = append(joinDeps, StepID(src, "ldap-master", "mongodb"))
+		joinDeps = append(joinDeps, StepID(root, "ldap-master", "mongodb"))
 	}
 	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "join"), Node: n.Name, Timeout: 3 * time.Minute,
+		ID: join, Node: n.Name, Timeout: 3 * time.Minute,
 		Deps: joinDeps,
 		Run: func(ctx context.Context) error {
-			if _, err := x.Exec(ctx, src, mongoAddScript(n.Name, user, pass)); err != nil {
+			if _, err := x.Exec(ctx, root, mongoAddMemberScript(n.Name, rs, root, user, pass)); err != nil {
 				return err
 			}
 			// Proof: the member logs in with the replicated dba user and
@@ -150,6 +214,44 @@ func mongoSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			return err
 		},
 	})
+}
+
+// mongoRoot returns the first member of a node's replica set: the end of
+// its master= chain. It returns "" when the chain loops.
+func mongoRoot(x *Ctx, name string) string {
+	seen := map[string]bool{}
+	for {
+		c := mongoComponent(x.Node(name))
+		if c == nil || c.Get("replica-set") == "" || c.Get("master") == "" {
+			return name
+		}
+		if seen[name] {
+			return ""
+		}
+		seen[name] = true
+		name = c.Get("master")
+	}
+}
+
+// mongodRuns reports whether mongod runs on a node: not with start-db=0,
+// and not on a mongos node, where mongos takes the port.
+func mongodRuns(n *plan.Node, c *plan.Component) bool {
+	return n != nil && c != nil && c.Get("start-db") != "0" && !isMongosNode(n)
+}
+
+// mongoLDAPStep reports whether ldap-master adds its MongoDB step to a
+// node (ldap-master/mongodb).
+func mongoLDAPStep(n *plan.Node, c *plan.Component) bool {
+	return hasKeyword(n, "ldap-master") && mongodRuns(n, c)
+}
+
+// mongoRSURI connects to the primary of a replica set, seeded with host,
+// as user. Without rs it connects to the local mongod.
+func mongoRSURI(user, pass, host, rs string) string {
+	if rs == "" {
+		return mongoURI(user, pass)
+	}
+	return fmt.Sprintf("mongodb://%s:%s@%s:27017/admin?authSource=admin&replicaSet=%s", urlEscape(user), urlEscape(pass), host, rs)
 }
 
 func mongoComponent(n *plan.Node) *plan.Component {
@@ -194,8 +296,7 @@ cat > /etc/mongod.conf <<'DBLAUNCH_CONF'
 grep -q '^processManagement:' /etc/mongod.conf || awk '/^processManagement:/{f=1;print;next} f&&/^[^ ]/{f=0} f' $orig >> /etc/mongod.conf
 `)
 	if rs != "" {
-		fmt.Fprintf(&b, "printf '%%s\\n' %s > /etc/%s-keyfile\n", shellQuote(mongoKeyfile(x.Scope.Namespace, rs)), rs)
-		fmt.Fprintf(&b, "chown mongod:mongod /etc/%[1]s-keyfile && chmod 400 /etc/%[1]s-keyfile\n", rs)
+		b.WriteString(mongoKeyfileScript("/etc/"+rs+"-keyfile", mongoKeyfile(x.Scope.Namespace, rs)))
 	}
 	// root runs mongosh (and the legacy shell) as dba without a password.
 	fmt.Fprintf(&b, "printf 'db = connect(%%s);\\n' %s | tee /root/.mongoshrc.js > /root/.mongorc.js\n",
@@ -222,7 +323,9 @@ echo "mongod is not listening on 27017"; tail -20 "$logpath"; exit 1
 
 // mongoInitiateScript initiates the replica set (when there is one) and
 // creates the dba user through the localhost exception. On a rerun
-// (playbook) the set refuses unauthenticated commands: it exists.
+// (playbook) the set refuses unauthenticated commands: it exists, and
+// another member may be primary after a failover, so the script only
+// waits for the set to have a primary.
 func mongoInitiateScript(node, rs string, configsvr bool, user, pass string) string {
 	var js strings.Builder
 	if rs != "" {
@@ -230,34 +333,58 @@ func mongoInitiateScript(node, rs string, configsvr bool, user, pass string) str
 		if configsvr {
 			cfg = ", configsvr: true"
 		}
-		fmt.Fprintf(&js, `try { rs.initiate({_id: %q%s, members: [{_id: 0, host: %q}]}); } catch (e) { if (!/already initialized|requires authentication|not authorized/.test(e.message)) throw e; }
-for (let i = 0; i < 600 && !db.hello().isWritablePrimary; i++) sleep(100);
-if (!db.hello().isWritablePrimary) throw new Error("no primary after 60s");
+		// mongosh throws when rs.initiate fails; the legacy shell returns
+		// ok: 0.
+		fmt.Fprintf(&js, `const known = /already initialized|requires authentication|not authorized/;
+let fresh = false;
+try {
+  const r = rs.initiate({_id: %q%s, members: [{_id: 0, host: %q}]});
+  if (r && r.ok === 0) { if (!known.test(r.errmsg)) throw new Error(r.errmsg); } else fresh = true;
+} catch (e) { if (!known.test(e.message)) throw e; }
+const ready = () => { const h = db.hello(); return fresh ? h.isWritablePrimary : !!h.primary; };
+for (let i = 0; i < 600 && !ready(); i++) sleep(100);
+if (!ready()) throw new Error("no primary after 60s");
 `, rs, cfg, node+":27017")
 	}
+	// Only a primary takes the user; on a rerun it exists already.
 	fmt.Fprintf(&js, `const admin = db.getSiblingDB("admin");
-try { admin.createUser({user: %[1]q, pwd: %[2]q, roles: ["root"]}); }
-catch (e) { if (e.code !== 51003 && !/already exists|requires authentication|not authorized/.test(e.message)) throw e; }
+if (db.hello().isWritablePrimary) {
+  try { admin.createUser({user: %[1]q, pwd: %[2]q, roles: ["root"]}); }
+  catch (e) { if (e.code !== 51003 && !/already exists|requires authentication|not authorized/.test(e.message)) throw e; }
+}
 `, user, pass)
 	return mongosh("mongodb://127.0.0.1:27017/admin?directConnection=true", js.String())
 }
 
-// mongoAddScript runs on the primary and adds a member, retrying while
-// another reconfiguration is in progress. Members join in parallel, and
-// two rs.add calls can read the same configuration: on PSMDB 4.4 the
-// second one then replaced the first, and that member was never added.
-// The member must stay in the configuration for 5 s in a row, and is
-// added again when it disappears.
+// mongoAddScript adds a member through the local mongod, which must be
+// the primary (image nodes).
 func mongoAddScript(member, user, pass string) string {
-	return mongosh(mongoURI(user, pass), fmt.Sprintf(`const host = %q;
+	return mongoAddMemberScript(member, "", "", user, pass)
+}
+
+// mongoAddMemberScript adds a member to replica set rs through its
+// primary, found from seed, retrying while another reconfiguration is
+// in progress. Members join in parallel, and two rs.add calls can read
+// the same configuration: on PSMDB 4.4 the second one then replaced the
+// first, and that member was never added. The member must stay in the
+// configuration for 5 s in a row, and is added again when it disappears.
+// Without rs it runs against the local mongod.
+func mongoAddMemberScript(member, rs, seed, user, pass string) string {
+	return mongosh(mongoRSURI(user, pass, seed, rs), fmt.Sprintf(`const host = %q;
 // The legacy shell's rs.add picked an _id another member had just taken
 // (PSMDB 5.0), and failed on every retry, even with an explicit _id: the
-// script runs the reconfiguration itself.
+// script runs the reconfiguration itself. Commands go to the primary,
+// which may have changed since the set was initiated.
+const admin = db.getSiblingDB("admin");
 let last = "", seen = 0;
 const end = Date.now() + 150000;
 while (Date.now() < end && seen < 25) {
   let conf = null;
-  try { conf = rs.conf(); } catch (e) { last = e.message; sleep(200); continue; }
+  try {
+    const c = admin.runCommand({replSetGetConfig: 1});
+    if (!c.ok) throw new Error(c.errmsg);
+    conf = c.config;
+  } catch (e) { last = e.message; sleep(200); continue; }
   if (conf.members.some(m => m.host === host)) { seen++; last = ""; sleep(200); continue; }
   seen = 0;
   const id = Math.max(...conf.members.map(m => m._id)) + 1;
@@ -265,7 +392,7 @@ while (Date.now() < end && seen < 25) {
   conf.members.push({_id: id, host: host});
   // mongosh throws when a command fails; the legacy shell returns ok: 0.
   let r;
-  try { r = db.getSiblingDB("admin").runCommand({replSetReconfig: conf}); } catch (e) { r = {ok: 0, errmsg: e.message}; }
+  try { r = admin.runCommand({replSetReconfig: conf}); } catch (e) { r = {ok: 0, errmsg: e.message}; }
   if (r.ok) { last = ""; } else { last = r.errmsg; sleep(200 + Math.floor(Math.random() * 300)); }
 }
 if (seen < 25) throw new Error("rs.add " + host + ": " + (last || "the member does not stay in the configuration"));`, member+":27017"))
@@ -315,11 +442,11 @@ func urlEscape(s string) string {
 }
 
 func mongoChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
-	if c.Get("start-db") == "0" || isMongosNode(n) {
+	if !mongodRuns(n, c) {
 		return nil
 	}
 	var checks []Check
-	if c.Get("kerberos-server") != "" {
+	if c.Get("kerberos-server") != "" && c.Keyword != "mongodb" {
 		checks = append(checks, kerberosMongoCheck(x, n))
 	}
 	checks = append(checks, Check{

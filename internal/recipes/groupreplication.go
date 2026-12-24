@@ -77,10 +77,29 @@ func grFillConfig(script string, x *Ctx, n *plan.Node, c *plan.Component) string
 	for _, m := range members {
 		seeds = append(seeds, m+":33061")
 	}
+	plugins := "plugin_load_add=group_replication.so\n"
+	if c.Keyword == "percona-server" && grUsesLDAP(x, members) {
+		// The dba user that ldap-master creates on the primary uses
+		// auth_pam: every member must have the plugin before it applies
+		// that CREATE USER, and a secondary cannot INSTALL PLUGIN under
+		// super_read_only.
+		plugins += "plugin_load_add=auth_pam.so\n"
+	}
 	return strings.NewReplacer(
 		"DBLAUNCH_GR_NAME", grGroupName(x.Scope.Namespace, root, c.Get("cluster")),
 		"DBLAUNCH_GR_SEEDS", strings.Join(seeds, ","),
+		"plugin_load_add=group_replication.so\n", plugins,
 	).Replace(script)
+}
+
+// grUsesLDAP tells whether a member of the group runs ldap-master.
+func grUsesLDAP(x *Ctx, members []string) bool {
+	for _, m := range members {
+		if hasKeyword(x.Node(m), "ldap-master") {
+			return true
+		}
+	}
+	return false
 }
 
 func grRecoverySQL(v, user, pass string) string {
@@ -142,12 +161,12 @@ func grSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		ID: join, Node: n.Name, Deps: deps, Timeout: 5 * time.Minute,
 		Run: func(ctx context.Context) error {
 			// A rerun (playbook) leaves an ONLINE member alone.
-			if out, err := x.Exec(ctx, n.Name, `mysql -NBe "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID = @@server_uuid" 2>/dev/null || true`); err == nil && strings.TrimSpace(out) == "ONLINE" {
+			if grSelfState(ctx, x, n.Name) == "ONLINE" {
 				return nil
 			}
 			var sql strings.Builder
 			sql.WriteString("SET SQL_LOG_BIN=0;\n" + grRecoverySQL(v, user, pass) + "\nSET SQL_LOG_BIN=1;\n")
-			if n.Name == root {
+			if grMustBootstrap(ctx, x, n.Name, root, members) {
 				sql.WriteString("SET GLOBAL group_replication_bootstrap_group=ON;\nSTART GROUP_REPLICATION;\nSET GLOBAL group_replication_bootstrap_group=OFF;\n")
 			} else {
 				sql.WriteString("START GROUP_REPLICATION;\n")
@@ -168,38 +187,126 @@ func grSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: all, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			if err := grVerify(ctx, x, root, members); err != nil {
+			if err := grVerify(ctx, x, root, members, v); err != nil {
 				return err
 			}
-			return grAdopt(ctx, x, root, c)
+			primary, err := grPrimary(ctx, x, members, v)
+			if err != nil {
+				return err
+			}
+			return grAdopt(ctx, x, primary, c)
 		},
 	})
 }
 
-// grAdopt makes the group an InnoDB Cluster when MySQL Shell is there.
-func grAdopt(ctx context.Context, x *Ctx, root string, c *plan.Component) error {
+// grSelfState returns the group state of a member as it sees itself
+// (ONLINE, RECOVERING, OFFLINE...), or "" when it does not answer.
+func grSelfState(ctx context.Context, x *Ctx, node string) string {
+	out, err := x.Exec(ctx, node, `mysql -NBe "SELECT MEMBER_STATE FROM performance_schema.replication_group_members WHERE MEMBER_ID = @@server_uuid" 2>/dev/null || true`)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// grMustBootstrap tells whether node starts the group rather than joins
+// it: only the root does, and only when no other member is in a group
+// (ONLINE, or RECOVERING from an ONLINE donor). A
+// root restarted OFFLINE (start_on_boot is OFF) while the others kept
+// the group running must join it: bootstrapping a second group with the
+// same name is a split brain.
+func grMustBootstrap(ctx context.Context, x *Ctx, node, root string, members []string) bool {
+	if node != root {
+		return false
+	}
+	for _, m := range members {
+		if st := grSelfState(ctx, x, m); m != node && (st == "ONLINE" || st == "RECOVERING") {
+			return false
+		}
+	}
+	return true
+}
+
+// grPrimarySQL returns the host of the group's primary as a member sees
+// it. A switchover (group_replication_set_as_primary) or a failover moves
+// the primary away from the root node.
+func grPrimarySQL(v string) string {
+	if atLeast(v, "8.0") {
+		return "SELECT MEMBER_HOST FROM performance_schema.replication_group_members WHERE MEMBER_ROLE = 'PRIMARY' AND MEMBER_STATE = 'ONLINE'"
+	}
+	// 5.7 has no MEMBER_ROLE: the primary's UUID is a status variable.
+	return "SELECT m.MEMBER_HOST FROM performance_schema.replication_group_members m JOIN performance_schema.global_status s " +
+		"ON s.VARIABLE_NAME = 'group_replication_primary_member' AND s.VARIABLE_VALUE = m.MEMBER_ID WHERE m.MEMBER_STATE = 'ONLINE'"
+}
+
+// grPrimary asks the members in turn for the current primary.
+func grPrimary(ctx context.Context, x *Ctx, members []string, v string) (string, error) {
+	var seen []string
+	for _, m := range members {
+		out, err := x.Exec(ctx, m, `mysql -NBe "`+grPrimarySQL(v)+`"`)
+		if err != nil {
+			seen = append(seen, m+": no answer")
+			continue
+		}
+		for _, h := range strings.Fields(out) {
+			if p := x.nodeName(h); x.Node(p) != nil {
+				return p, nil
+			}
+		}
+		seen = append(seen, m+": no primary")
+	}
+	return "", fmt.Errorf("no ONLINE primary in the group (%s)", strings.Join(seen, ", "))
+}
+
+// grAdopt makes the group an InnoDB Cluster, through the primary, when
+// MySQL Shell is there (OS images of Percona Server and MySQL 8.0+ have
+// it). Without it the step fails when a MySQL Router node needs the
+// cluster, rather than leave the router to fail its bootstrap.
+func grAdopt(ctx context.Context, x *Ctx, primary string, c *plan.Component) error {
 	name := c.Get("cluster")
 	if cn := c.Get("cluster-name"); cn != "" {
 		name = cn // the option vendor image nodes use, as in anydbver
 	}
+	noShell := "exit 0"
+	if need := grNeedsShell(x, primary, c); need != "" {
+		noShell = fmt.Sprintf("{ echo %s; exit 1; }", shellQuote("no MySQL Shell (mysqlsh) on "+primary+" for "+c.Keyword+" "+mysqlVersion(c)+": "+need+" needs the InnoDB Cluster it creates"))
+	}
 	js := fmt.Sprintf(`try { dba.getCluster(); } catch (e) { dba.createCluster(%q, {adoptFromGR: true}); }`, name)
-	script := fmt.Sprintf(`command -v mysqlsh >/dev/null || exit 0
+	script := fmt.Sprintf(`command -v mysqlsh >/dev/null || %s
 export LC_ALL=C
 mysqlsh --no-wizard --js --uri %s --password=%s -e %s >/tmp/dblaunch-innodb-cluster.log 2>&1 || { tail -15 /tmp/dblaunch-innodb-cluster.log; exit 1; }
-`, shellQuote(c.Get("user")+"@"+root+":3306"), shellQuote(c.Get("password")), shellQuote(js))
-	_, err := x.Exec(ctx, root, script)
+`, noShell, shellQuote(c.Get("user")+"@"+primary+":3306"), shellQuote(c.Get("password")), shellQuote(js))
+	_, err := x.Exec(ctx, primary, script)
 	return err
+}
+
+// grNeedsShell names the MySQL Router node in front of a node's group,
+// which needs its InnoDB Cluster, or "" when there is none.
+func grNeedsShell(x *Ctx, node string, c *plan.Component) string {
+	root, _ := grCluster(x.Plan, node)
+	for _, n := range x.Plan.Nodes {
+		if rc := mysqlComponent(n); rc != nil && isRouterNode(rc) {
+			if r, _ := grCluster(x.Plan, rc.Get("master")); r == root {
+				return "mysql-router on " + n.Name
+			}
+		}
+	}
+	return ""
 }
 
 // grVerify proves every member is ONLINE and a write on the primary
 // reaches each member.
-func grVerify(ctx context.Context, x *Ctx, root string, members []string) error {
+func grVerify(ctx context.Context, x *Ctx, root string, members []string, v string) error {
 	if err := grWaitOnline(ctx, x, root, members); err != nil {
 		return err
 	}
+	primary, err := grPrimary(ctx, x, members, v)
+	if err != nil {
+		return err
+	}
 	for _, m := range members {
-		if m != root {
-			if err := mysqlVerifyReplication(ctx, x, root, m); err != nil {
+		if m != primary {
+			if err := mysqlVerifyReplication(ctx, x, primary, m); err != nil {
 				return fmt.Errorf("%s: %w", m, err)
 			}
 		}
@@ -208,16 +315,22 @@ func grVerify(ctx context.Context, x *Ctx, root string, members []string) error 
 }
 
 func grChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
-	root, members := grCluster(x.Plan, n.Name)
-	checks := []Check{{Name: fmt.Sprintf("%d group members ONLINE", len(members)), Run: func(ctx context.Context) error {
-		return grWaitOnline(ctx, x, n.Name, members)
-	}}}
-	if n.Name != root {
-		checks = append(checks, Check{Name: "a write on " + root + " reaches " + n.Name, Run: func(ctx context.Context) error {
-			return mysqlVerifyReplication(ctx, x, root, n.Name)
-		}})
+	_, members := grCluster(x.Plan, n.Name)
+	v := mysqlVersion(c)
+	return []Check{
+		{Name: fmt.Sprintf("%d group members ONLINE", len(members)), Run: func(ctx context.Context) error {
+			return grWaitOnline(ctx, x, n.Name, members)
+		}},
+		// The current primary, not the root: a switchover makes the root
+		// a super_read_only secondary.
+		{Name: "a write on the primary reaches " + n.Name, Run: func(ctx context.Context) error {
+			primary, err := grPrimary(ctx, x, members, v)
+			if err != nil || primary == n.Name {
+				return err
+			}
+			return mysqlVerifyReplication(ctx, x, primary, n.Name)
+		}},
 	}
-	return checks
 }
 
 // ---- MySQL Router ----
@@ -258,20 +371,21 @@ echo "MySQL Router does not answer on 6446"; exit 1
 			if _, err := x.Exec(ctx, n.Name, script); err != nil {
 				return err
 			}
-			return routerVerify(ctx, x, n.Name, root)
+			return routerVerify(ctx, x, n.Name)
 		},
 	})
 }
 
-// routerVerify proves the read-write port reaches the primary and the
-// read-only port a secondary.
-func routerVerify(ctx context.Context, x *Ctx, node, primary string) error {
-	out, err := x.Exec(ctx, node, "mysql -N -P6446 -e 'SELECT @@report_host'")
+// routerVerify proves the read-write port reaches the primary, whichever
+// member that is now, and the read-only port a member. Only the primary
+// of a group has super_read_only off.
+func routerVerify(ctx context.Context, x *Ctx, node string) error {
+	out, err := x.Exec(ctx, node, "mysql -N -P6446 -e 'SELECT @@report_host, @@global.super_read_only'")
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(out) != primary {
-		return fmt.Errorf("port 6446 reaches %q, want the primary %s", strings.TrimSpace(out), primary)
+	if f := strings.Fields(out); len(f) != 2 || f[1] != "0" {
+		return fmt.Errorf("port 6446 reaches %q, want the writable primary", strings.TrimSpace(out))
 	}
 	out, err = x.Exec(ctx, node, "mysql -N -P6447 -e 'SELECT @@report_host'")
 	if err != nil {
@@ -284,8 +398,7 @@ func routerVerify(ctx context.Context, x *Ctx, node, primary string) error {
 }
 
 func routerChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
-	root, _ := grCluster(x.Plan, c.Get("master"))
 	return []Check{{Name: "router ports 6446 and 6447 reach the cluster", Run: func(ctx context.Context) error {
-		return routerVerify(ctx, x, n.Name, root)
+		return routerVerify(ctx, x, n.Name)
 	}}}
 }

@@ -179,27 +179,70 @@ fi
 	return b.String()
 }
 
-// pgTDESteps adds the primary's key setup, after the server starts.
+// pgTDESteps adds the key setup of a writable server, after it starts: a
+// primary, a logical subscriber (its own primary), or the first node of a
+// Patroni cluster. Physical replicas get their source's keys instead.
 func pgTDESteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, after string) {
-	if pgTDE(c) == "" || c.Get("master") != "" {
+	if pgTDE(c) == "" || !pgWritable(x, n, c) {
 		return
 	}
 	restart := `systemctl restart "$SVC" || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }`
-	if p := patroniComponent(n); p != nil {
+	patroni := hasKeyword(n, "patroni")
+	if patroni {
 		// Patroni owns the server: restart it through Patroni, and wait
 		// until it leads again.
 		restart = fmt.Sprintf(`runuser -u postgres -- patronictl -c /etc/patroni/patroni.yml restart %[1]s %[2]s --force >/dev/null
-for i in $(seq 1 600); do curl -m 15 -sf -o /dev/null http://127.0.0.1:8008/primary && break; sleep 0.1; done`, shellQuote(p.Get("cluster")), n.Name)
+for i in $(seq 1 600); do curl -m 15 -sf -o /dev/null http://127.0.0.1:8008/primary && break; sleep 0.1; done`, shellQuote(patroniScope(x, n.Name)), n.Name)
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "tde"), Node: n.Name, Deps: []string{after}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
+			if patroni {
+				leader, err := patroniLeader(ctx, x, n.Name)
+				if err != nil {
+					return err
+				}
+				if leader != n.Name {
+					// A rerun after a failover: the keys were set up when
+					// this node led, and it is a read-only standby now.
+					// The leader takes the check table's write.
+					return pgTDEVerify(ctx, x, leader, c, true)
+				}
+			}
 			if _, err := x.Exec(ctx, n.Name, pgTDESetup(c, restart)); err != nil {
 				return err
 			}
 			// The check table exists before any replica copies this node.
 			return pgTDEVerify(ctx, x, n.Name, c, true)
 		},
+	})
+}
+
+// pgTDEVerifyNode proves pg_tde works on a node: the server that takes
+// the writes (the current Patroni leader after a failover) creates the
+// check table, and a read-only node sees it encrypted once it replicates.
+func pgTDEVerifyNode(ctx context.Context, x *Ctx, n *plan.Node, c *plan.Component) error {
+	writer := n.Name
+	if hasKeyword(n, "patroni") || !pgWritable(x, n, c) {
+		w, err := pgWriter(ctx, x, n.Name)
+		if err != nil {
+			return err
+		}
+		writer = w
+	}
+	if writer == n.Name {
+		return pgTDEVerify(ctx, x, n.Name, c, true)
+	}
+	if wc := pgComponent(x.Node(writer)); wc != nil && pgTDE(wc) != "" {
+		if err := pgTDEVerify(ctx, x, writer, wc, true); err != nil {
+			return fmt.Errorf("%s: %w", writer, err)
+		}
+	}
+	return waitFor(ctx, 30*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+		if err := pgTDEVerify(ctx, x, n.Name, c, false); err != nil {
+			return false, err.Error(), nil
+		}
+		return true, "", nil
 	})
 }
 

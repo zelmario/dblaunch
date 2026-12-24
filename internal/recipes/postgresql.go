@@ -9,6 +9,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
 	"github.com/zelmario/dblaunch/internal/plan"
+	"github.com/zelmario/dblaunch/internal/s3"
 )
 
 // PostgreSQL: PGDG PostgreSQL and Percona Distribution for PostgreSQL.
@@ -83,12 +84,13 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	logical := c.Get("wal") == "logical"
 	configure := StepID(n.Name, c.Keyword, "configure")
 	startNow := src == "" || logical
-	if c.Get("start-db") == "0" && !hasKeyword(n, "patroni") {
+	patroni := hasKeyword(n, "patroni")
+	if c.Get("start-db") == "0" && !patroni {
 		// Installed and configured, not started: as anydbver's start-db=0.
 		g.Add(engine.Step{
 			ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 			Run: func(ctx context.Context) error {
-				opts, err := pgOptsFileScript(c)
+				opts, err := pgOptsFileScript(c, pgPreload(n, c)...)
 				if err != nil {
 					return err
 				}
@@ -98,16 +100,22 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		})
 		return
 	}
+	replicate := StepID(n.Name, c.Keyword, "replicate")
 	switch {
-	case hasKeyword(n, "patroni"):
-		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, "patroni", "start")})
-		pgTDESteps(g, x, n, c, StepID(n.Name, "patroni", "start"))
+	case patroni:
+		start := StepID(n.Name, "patroni", "start")
+		if pgWritable(x, n, c) {
+			sqlLoadSteps(g, x, n, c, []string{start})
+		} else {
+			pgReplicaSQLSteps(g, x, n, c, []string{start})
+		}
+		pgTDESteps(g, x, n, c, start)
 	case startNow:
 		sqlLoadSteps(g, x, n, c, []string{configure})
 	default:
-		sqlLoadSteps(g, x, n, c, []string{StepID(n.Name, c.Keyword, "replicate")})
+		pgReplicaSQLSteps(g, x, n, c, []string{replicate})
 	}
-	if hasKeyword(n, "patroni") {
+	if patroni {
 		// Patroni creates, starts and replicates the server: only the
 		// client setup is done here.
 		g.Add(engine.Step{
@@ -122,15 +130,14 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			opts, err := pgOptsFileScript(c)
+			preload := pgPreload(n, c)
+			opts, err := pgOptsFileScript(c, preload...)
 			if err != nil {
 				return err
 			}
 			script := opts + pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c))
-			preload := pgTDEConf(c)
 			if hasKeyword(n, "repmgr") {
-				// repmgrd needs its library loaded, and pg_rewind hints.
-				preload = append(preload, "repmgr")
+				// repmgrd needs pg_rewind hints.
 				script = strings.Replace(script, "listen_addresses = '*'\n", "listen_addresses = '*'\nwal_log_hints = on\n", 1)
 			}
 			if len(preload) > 0 {
@@ -151,23 +158,24 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		pgTDESteps(g, x, n, c, configure)
 	}
 	if src == "" {
-		if c.Has("clustercheck") {
+		if pgClustercheck(x, n, c) {
 			pgClustercheckSteps(g, x, n, c, configure)
 		}
 		return
 	}
+	if pgClustercheck(x, n, c) {
+		pgClustercheckSteps(g, x, n, c, replicate)
+	}
 	srcComp := pgComponent(x.Node(src))
 	if srcComp == nil {
-		g.Add(engine.Step{ID: StepID(n.Name, c.Keyword, "replicate"), Node: n.Name, Deps: []string{configure},
+		g.Add(engine.Step{ID: replicate, Node: n.Name, Deps: []string{configure},
 			Run: func(context.Context) error { return fmt.Errorf("%s runs no PostgreSQL server to replicate from", src) }})
 		return
 	}
-	replicate := StepID(n.Name, c.Keyword, "replicate")
-	if c.Has("clustercheck") {
-		pgClustercheckSteps(g, x, n, c, replicate)
-	}
-	repDeps := []string{configure, StepID(src, srcComp.Keyword, "configure")}
-	if pgTDE(srcComp) != "" && srcComp.Get("master") == "" {
+	// The source serves once its server runs: its configure step, or
+	// Patroni's start when Patroni runs it.
+	repDeps := []string{configure, pgReadyStep(x, src)}
+	if pgHasTDEStep(x, src) {
 		repDeps = append(repDeps, StepID(src, srcComp.Keyword, "tde"))
 	}
 	if srcComp.Get("master") != "" && !hasKeyword(x.Node(src), "patroni") && srcComp.Get("start-db") != "0" {
@@ -176,6 +184,14 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	}
 	if logical && pgTDE(c) != "" {
 		repDeps = append(repDeps, StepID(n.Name, c.Keyword, "tde"))
+	}
+	if logical {
+		// The subscriber copies the schema with pg_dump -s: tables the
+		// source's sql= creates must exist by then, or they are missing
+		// from the subscription.
+		if s := pgSQLStep(x, src); s != "" {
+			repDeps = append(repDeps, s)
+		}
 	}
 	g.Add(engine.Step{
 		ID: replicate, Node: n.Name, Timeout: 10 * time.Minute, Deps: repDeps,
@@ -195,12 +211,194 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		},
 	})
 	g.Add(engine.Step{
-		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: []string{replicate}, Timeout: time.Minute,
+		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: []string{replicate}, Timeout: 2 * time.Minute,
 		Run: func(ctx context.Context) error {
-			if logical {
-				return pgVerifyLogical(ctx, x, n.Name, src, c)
+			return pgRetryRestart(ctx, func() error {
+				if logical {
+					return pgVerifyLogical(ctx, x, n.Name, src, c)
+				}
+				return pgVerifyStreaming(ctx, x, n.Name, src)
+			})
+		},
+	})
+}
+
+// pgRestarted reports an error from a server that another step restarts
+// at that moment: Kerberos, LDAP, Barman, Coroot and TDE restart the
+// source while its replicas verify.
+func pgRestarted(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, s := range []string{"terminating connection due to administrator command", "server closed the connection unexpectedly",
+		"the database system is shutting down", "the database system is starting up", "Connection refused", "No such file or directory\n\tIs the server running"} {
+		if strings.Contains(err.Error(), s) {
+			return true
+		}
+	}
+	return false
+}
+
+// pgRetryRestart runs fn again while the server it talks to restarts, for
+// up to a minute.
+func pgRetryRestart(ctx context.Context, fn func() error) error {
+	deadline := time.Now().Add(time.Minute)
+	for {
+		err := fn()
+		if !pgRestarted(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// pgPreload returns the libraries dbLaunch needs in
+// shared_preload_libraries on a server without Patroni: pg_tde for tde,
+// repmgr for repmgrd.
+func pgPreload(n *plan.Node, c *plan.Component) []string {
+	preload := pgTDEConf(c)
+	if hasKeyword(n, "repmgr") && !hasKeyword(n, "patroni") {
+		preload = append(preload, "repmgr")
+	}
+	return preload
+}
+
+// pgWritable reports whether a node's server takes writes as the plan
+// deploys it: a primary, a logical subscriber (its own primary), or the
+// first node of a Patroni cluster that is not a standby cluster.
+func pgWritable(x *Ctx, n *plan.Node, c *plan.Component) bool {
+	if hasKeyword(n, "patroni") {
+		root, _ := patroniCluster(x.Plan, n.Name)
+		return root == n.Name && patroniComponent(n).Get("standby") == ""
+	}
+	return c.Get("master") == "" || c.Get("wal") == "logical"
+}
+
+// pgReadyStep returns the step after which a node's PostgreSQL serves.
+func pgReadyStep(x *Ctx, name string) string {
+	n := x.Node(name)
+	if hasKeyword(n, "patroni") {
+		return StepID(name, "patroni", "start")
+	}
+	if c := pgComponent(n); c != nil {
+		return StepID(name, c.Keyword, "configure")
+	}
+	return BootStep(name)
+}
+
+// pgStarts reports whether pgSteps starts a server on the node.
+func pgStarts(n *plan.Node, c *plan.Component) bool {
+	return c.Get("start-db") != "0" || hasKeyword(n, "patroni")
+}
+
+// pgHasTDEStep reports whether the node has a tde step: the pg_tde key
+// setup of a writable server.
+func pgHasTDEStep(x *Ctx, name string) bool {
+	n := x.Node(name)
+	c := pgComponent(n)
+	return c != nil && pgTDE(c) != "" && pgStarts(n, c) && pgWritable(x, n, c)
+}
+
+// pgSQLStep returns the node's own sql= load step, or "" when it has none.
+func pgSQLStep(x *Ctx, name string) string {
+	n := x.Node(name)
+	c := pgComponent(n)
+	if c == nil || c.Get("sql") == "" || !pgStarts(n, c) || !pgWritable(x, n, c) {
+		return ""
+	}
+	return StepID(name, c.Keyword, "sql")
+}
+
+// pgStaticWriter follows the plan from a node to the server that takes
+// the writes it replicates: the primary of a physical replica, the first
+// node of a Patroni cluster, the source of a standby cluster.
+func pgStaticWriter(x *Ctx, node string) string {
+	seen := map[string]bool{}
+	for !seen[node] {
+		seen[node] = true
+		n := x.Node(node)
+		c := pgComponent(n)
+		if c == nil {
+			return node
+		}
+		if hasKeyword(n, "patroni") {
+			root, _ := patroniCluster(x.Plan, node)
+			if s := patroniComponent(x.Node(root)).Get("standby"); s != "" {
+				node = s
+				continue
 			}
-			return pgVerifyStreaming(ctx, x, n.Name, src)
+			return root
+		}
+		if c.Get("master") == "" || c.Get("wal") == "logical" {
+			return node
+		}
+		node = c.Get("master")
+	}
+	return node
+}
+
+// pgWriter is pgStaticWriter at run time: a Patroni cluster's writer is
+// its current leader, which after a failover is not the first node.
+func pgWriter(ctx context.Context, x *Ctx, node string) (string, error) {
+	seen := map[string]bool{}
+	for !seen[node] {
+		seen[node] = true
+		n := x.Node(node)
+		c := pgComponent(n)
+		if c == nil {
+			return node, nil
+		}
+		if hasKeyword(n, "patroni") {
+			root, _ := patroniCluster(x.Plan, node)
+			if s := patroniComponent(x.Node(root)).Get("standby"); s != "" {
+				node = s // a standby leader is read-only too
+				continue
+			}
+			return patroniLeader(ctx, x, node)
+		}
+		if c.Get("master") == "" || c.Get("wal") == "logical" {
+			return node, nil
+		}
+		node = c.Get("master")
+	}
+	return node, nil
+}
+
+// pgReplicaSQLSteps handles sql= on a physical replica, which is read-only:
+// loading there fails. The data reaches it by replication, so when its
+// writer loads the same file nothing runs here; otherwise the file is
+// loaded on the writer, the current Patroni leader included.
+func pgReplicaSQLSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, deps []string) {
+	raw := c.Get("sql")
+	if raw == "" {
+		return
+	}
+	top := pgStaticWriter(x, n.Name)
+	if s := pgSQLStep(x, top); s != "" && pgComponent(x.Node(top)).Get("sql") == raw {
+		return
+	}
+	deps = append(append([]string(nil), deps...), pgReadyStep(x, top))
+	g.Add(engine.Step{
+		ID: StepID(n.Name, c.Keyword, "sql"), Node: n.Name, Deps: deps, Timeout: 30 * time.Minute,
+		Run: func(ctx context.Context) error {
+			writer, err := pgWriter(ctx, x, n.Name)
+			if err != nil {
+				return err
+			}
+			wc := pgComponent(x.Node(writer))
+			if wc == nil {
+				return fmt.Errorf("sql=: %s runs no PostgreSQL server", writer)
+			}
+			u, err := s3.Presign("GET", raw, "us-east-1", time.Now(), time.Hour)
+			if err != nil {
+				return fmt.Errorf("sql=: %w", err)
+			}
+			_, err = x.Exec(ctx, writer, sqlLoadScript(wc, u, raw))
+			return err
 		},
 	})
 }
@@ -362,12 +560,16 @@ func pgVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
 	maj := pgMajor(pgComponent(x.Node(src)))
 	tbl := "dblaunch_verify_" + replica
 	// A cascading replica's source is read-only: the write goes to the
-	// primary at the top of the chain and passes through the source.
-	top := pgChainTop(x, src)
+	// primary at the top of the chain and passes through the source. With
+	// Patroni that is the current leader.
+	top, err := pgWriter(ctx, x, src)
+	if err != nil {
+		return err
+	}
 	if _, err := x.Exec(ctx, top, pgEnv(maj)+psql("CREATE TABLE IF NOT EXISTS "+tbl+" (id int); INSERT INTO "+tbl+" VALUES (1);")); err != nil {
 		return err
 	}
-	err := waitFor(ctx, 30*time.Second, 100*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+	err = waitFor(ctx, 30*time.Second, 100*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, replica, pgEnv(maj)+psql(
 			"SELECT pg_is_in_recovery()::text || ' ' || (to_regclass('"+tbl+"') IS NOT NULL)::text;"))
 		if err != nil {
@@ -499,9 +701,8 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		}})
 	}
 	if pgTDE(c) != "" {
-		primary := c.Get("master") == "" || c.Get("wal") == "logical"
 		checks = append(checks, Check{Name: "a tde_heap table is encrypted with pg_tde", Run: func(ctx context.Context) error {
-			return pgTDEVerify(ctx, x, n.Name, c, primary)
+			return pgTDEVerifyNode(ctx, x, n, c)
 		}})
 	}
 	src := c.Get("master")
@@ -522,7 +723,8 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 // applied: the server's own view of its configuration files, where
 // Patroni writes the same values into postgresql.conf.
 func pgVerifyOpts(ctx context.Context, x *Ctx, node string, c *plan.Component) error {
-	params, order, err := pgOptsParameters(c)
+	// shared_preload_libraries holds dbLaunch's libraries as well.
+	params, order, err := pgOptsMerged(c, pgPreload(x.Node(node), c))
 	if err != nil {
 		return err
 	}

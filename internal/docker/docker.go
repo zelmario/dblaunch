@@ -104,7 +104,8 @@ func Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
 		msg := strings.TrimSpace(errb.String())
-		if strings.Contains(msg, "permission denied") || errors.Is(err, exec.ErrNotFound) {
+		if strings.Contains(msg, "permission denied") || errors.Is(err, exec.ErrNotFound) ||
+			strings.Contains(msg, "Cannot connect to the Docker daemon") || strings.Contains(msg, "Is the docker daemon running") {
 			return "", fmt.Errorf("%w: %s", ErrNotUsable, msg)
 		}
 		return out.String(), fmt.Errorf("docker %s: %s", strings.Join(args, " "), msg)

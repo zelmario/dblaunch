@@ -1,6 +1,7 @@
 package recipes
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -60,11 +61,23 @@ func mergeMongoYAML(base, extra string) (string, error) {
 		b = map[string]any{}
 	}
 	mergeMaps(b, e)
-	out, err := yaml.Marshal(b)
-	if err != nil {
+	return marshalMongoYAML(b)
+}
+
+// marshalMongoYAML writes a mongod.conf with 2-space indentation, the
+// shape the package files and dbLaunch's own snippets use. yaml.v3
+// indents by 4 by default.
+func marshalMongoYAML(m map[string]any) (string, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(m); err != nil {
 		return "", err
 	}
-	return string(out), nil
+	if err := enc.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
 
 func mergeMaps(dst, src map[string]any) {
@@ -84,16 +97,70 @@ func mergeMaps(dst, src map[string]any) {
 const pgOptsPath = "/etc/dblaunch/postgresql-opts.conf"
 
 // pgOptsFileScript writes the opts-file snippet of a PostgreSQL node, or
-// empties it, so a rerun without opts-file drops the old settings.
-func pgOptsFileScript(c *plan.Component) (string, error) {
+// empties it, so a rerun without opts-file drops the old settings. need
+// lists the libraries dbLaunch preloads (pg_tde, repmgr): when the
+// snippet sets shared_preload_libraries, a last line sets the union, as
+// the snippet's own line would otherwise drop them.
+func pgOptsFileScript(c *plan.Component, need ...string) (string, error) {
 	extra, err := readOptsFile(c)
 	if err != nil {
 		return "", err
 	}
 	if extra != "" {
 		extra = "# opts-file " + c.Get("opts-file") + "\n" + extra
+		params, order, err := pgOptsParameters(c)
+		if err != nil {
+			return "", err
+		}
+		for _, k := range order {
+			if strings.EqualFold(k, "shared_preload_libraries") {
+				if merged := mergePreload(need, params[k]); merged != params[k] {
+					extra += "# dblaunch: the opts-file libraries and the ones this deploy needs\nshared_preload_libraries = '" + merged + "'\n"
+				}
+			}
+		}
 	}
 	return fmt.Sprintf("mkdir -p /etc/dblaunch\nprintf '%%s' %s > %s\nchmod 644 %s\n", shellQuote(extra), pgOptsPath, pgOptsPath), nil
+}
+
+// pgOptsMerged is pgOptsParameters with shared_preload_libraries holding
+// the libraries in need as well, when the snippet sets it.
+func pgOptsMerged(c *plan.Component, need []string) (map[string]string, []string, error) {
+	params, order, err := pgOptsParameters(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, k := range order {
+		if strings.EqualFold(k, "shared_preload_libraries") {
+			params[k] = mergePreload(need, params[k])
+		}
+	}
+	return params, order, nil
+}
+
+// mergePreload returns list with the libraries of need added in front,
+// or list itself when it already has them all.
+func mergePreload(need []string, list string) string {
+	have := map[string]bool{}
+	var libs []string
+	for _, l := range strings.Split(list, ",") {
+		l = strings.Trim(strings.TrimSpace(l), `"`)
+		if l != "" && !have[strings.ToLower(l)] {
+			have[strings.ToLower(l)] = true
+			libs = append(libs, l)
+		}
+	}
+	var add []string
+	for _, l := range need {
+		if !have[strings.ToLower(l)] {
+			have[strings.ToLower(l)] = true
+			add = append(add, l)
+		}
+	}
+	if len(add) == 0 {
+		return list
+	}
+	return strings.Join(append(add, libs...), ",")
 }
 
 // pgOptsParameters reads an opts-file snippet as PostgreSQL parameters,

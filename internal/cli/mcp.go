@@ -195,7 +195,7 @@ func callTool(ctx context.Context, raw json.RawMessage) map[string]any {
 	case "verify", "destroy", "info":
 		argv = append(base, p.Name)
 	case "list":
-		argv = []string{"--json", "list"}
+		argv = []string{"--json", "list", "--all-namespaces"}
 	case "versions":
 		argv = []string{"--json", "versions", a.Keyword}
 		if a.OS != "" {

@@ -95,39 +95,7 @@ func repmgrSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: register, Node: n.Name, Deps: deps, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			var b strings.Builder
-			fmt.Fprintf(&b, "RPW=%s\n", shellQuote(pass))
-			b.WriteString(repmgrConfScript(n, pg))
-			if src == "" {
-				fmt.Fprintf(&b, `pg $BIN/psql -X -q -h /var/run/postgresql <<'DBLAUNCH_SQL'
-DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'repmgr') THEN CREATE ROLE repmgr SUPERUSER LOGIN REPLICATION PASSWORD %s; END IF; END $$;
-DBLAUNCH_SQL
-pg $BIN/psql -X -q -h /var/run/postgresql -tAc "SELECT 1 FROM pg_database WHERE datname = 'repmgr'" | grep -q 1 || pg $BIN/createdb -h /var/run/postgresql -O repmgr repmgr
-pg $RB -f "$RC" primary register --force >/tmp/dblaunch-repmgr.log 2>&1 || { cat /tmp/dblaunch-repmgr.log; exit 1; }
-`, sqlString(pass))
-			} else {
-				// The replica streams as "walreceiver" unless primary_conninfo
-				// names it, and repmgr then reports it as not attached.
-				fmt.Fprintf(&b, `cur=$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SHOW primary_conninfo")
-case "$cur" in
-*application_name=*) ;;
-*) printf "ALTER SYSTEM SET primary_conninfo = :'ci';\n" | pg $BIN/psql -X -q -h /var/run/postgresql -v ON_ERROR_STOP=1 -v ci="$cur application_name=%[1]s"
-   if [ "${MAJ%%%%.*}" -ge 13 ] 2>/dev/null; then pg $BIN/psql -X -q -h /var/run/postgresql -c "SELECT pg_reload_conf()" >/dev/null; else systemctl restart "$SVC"; fi
-   ok=0
-   for i in $(seq 1 100); do
-     [ "$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'" 2>/dev/null)" = 1 ] && { ok=1; break; }
-     sleep 0.3
-   done
-   [ $ok = 1 ] || { echo "%[1]s does not stream after setting application_name"; exit 1; } ;;
-esac
-`, n.Name)
-				b.WriteString(`ok=0
-for i in $(seq 1 100); do pg $RB -f "$RC" standby register --force >/tmp/dblaunch-repmgr.log 2>&1 && { ok=1; break; }; sleep 0.3; done
-[ $ok = 1 ] || { cat /tmp/dblaunch-repmgr.log; exit 1; }
-`)
-			}
-			b.WriteString(repmgrStartDaemon())
-			_, err := x.Exec(ctx, n.Name, b.String())
+			_, err := x.Exec(ctx, n.Name, repmgrRegisterScript(x, n, pg, src, pass))
 			return err
 		},
 	})
@@ -147,6 +115,47 @@ for i in $(seq 1 100); do pg $RB -f "$RC" standby register --force >/tmp/dblaunc
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: all, Timeout: time.Minute,
 		Run: func(ctx context.Context) error { return repmgrVerify(ctx, x, n.Name, pg, size) },
 	})
+}
+
+// repmgrRegisterScript registers the node as primary, or as a standby
+// of src, and starts repmgrd.
+func repmgrRegisterScript(x *Ctx, n *plan.Node, pg *plan.Component, src, pass string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "RPW=%s\n", shellQuote(pass))
+	b.WriteString(repmgrConfScript(n, pg))
+	if src == "" {
+		fmt.Fprintf(&b, `pg $BIN/psql -X -q -h /var/run/postgresql <<'DBLAUNCH_SQL'
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'repmgr') THEN CREATE ROLE repmgr SUPERUSER LOGIN REPLICATION PASSWORD %s; END IF; END $$;
+DBLAUNCH_SQL
+pg $BIN/psql -X -q -h /var/run/postgresql -tAc "SELECT 1 FROM pg_database WHERE datname = 'repmgr'" | grep -q 1 || pg $BIN/createdb -h /var/run/postgresql -O repmgr repmgr
+pg $RB -f "$RC" primary register --force >/tmp/dblaunch-repmgr.log 2>&1 || { cat /tmp/dblaunch-repmgr.log; exit 1; }
+`, sqlString(pass))
+	} else {
+		// The replica streams as "walreceiver" unless primary_conninfo
+		// names it, and repmgr then reports it as not attached.
+		fmt.Fprintf(&b, `cur=$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SHOW primary_conninfo")
+case "$cur" in
+*application_name=*) ;;
+*) printf "ALTER SYSTEM SET primary_conninfo = :'ci';\n" | pg $BIN/psql -X -q -h /var/run/postgresql -v ON_ERROR_STOP=1 -v ci="$cur application_name=%[1]s"
+   if [ "${MAJ%%%%.*}" -ge 13 ] 2>/dev/null; then pg $BIN/psql -X -q -h /var/run/postgresql -c "SELECT pg_reload_conf()" >/dev/null; else systemctl restart "$SVC"; fi
+   ok=0
+   for i in $(seq 1 100); do
+     [ "$(pg $BIN/psql -X -h /var/run/postgresql -tAc "SELECT count(*) FROM pg_stat_wal_receiver WHERE status = 'streaming'" 2>/dev/null)" = 1 ] && { ok=1; break; }
+     sleep 0.3
+   done
+   [ $ok = 1 ] || { echo "%[1]s does not stream after setting application_name"; exit 1; } ;;
+esac
+`, n.Name)
+		// The upstream is the source: for a cascading replica, a
+		// standby, which repmgr does not assume.
+		fmt.Fprintf(&b, "UP=%d\n", 10+nodeIndex(x.Plan, src))
+		b.WriteString(`ok=0
+for i in $(seq 1 100); do pg $RB -f "$RC" standby register --force --upstream-node-id=$UP >/tmp/dblaunch-repmgr.log 2>&1 && { ok=1; break; }; sleep 0.3; done
+[ $ok = 1 ] || { cat /tmp/dblaunch-repmgr.log; exit 1; }
+`)
+	}
+	b.WriteString(repmgrStartDaemon())
+	return b.String()
 }
 
 // pgRoot follows master= to the node without one.

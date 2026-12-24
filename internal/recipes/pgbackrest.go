@@ -115,13 +115,33 @@ sed -i "s#DBLAUNCH_DATA#$DATA#" /etc/pgbackrest/pgbackrest.conf
 chown -R root:postgres /etc/pgbackrest; chmod 750 /etc/pgbackrest; chmod 640 /etc/pgbackrest/*
 ln -sf /etc/pgbackrest/pgbackrest.conf /etc/pgbackrest.conf
 `, pgbackrestConfig(x, c, target))
-			if primary {
-				b.WriteString(`pg pgbackrest --stanza=db stanza-create >/tmp/dblaunch-stanza.log 2>&1 || { cat /tmp/dblaunch-stanza.log; exit 1; }
+			const stanza = `pg pgbackrest --stanza=db stanza-create >/tmp/dblaunch-stanza.log 2>&1 || { cat /tmp/dblaunch-stanza.log; exit 1; }
 pg pgbackrest --stanza=db check >/tmp/dblaunch-check.log 2>&1 || { cat /tmp/dblaunch-check.log; exit 1; }
-`)
+`
+			target := n.Name
+			if primary && patroni {
+				// After a failover (a playbook rerun) this node is a
+				// standby: the stanza commands run on the current leader.
+				leader, err := patroniLeader(ctx, x, n.Name)
+				if err != nil {
+					return err
+				}
+				if ln := x.Node(leader); ln == nil || !hasKeyword(ln, "pgbackrest") {
+					return fmt.Errorf("the Patroni leader %s has no pgbackrest", leader)
+				}
+				target = leader
 			}
-			_, err := x.Exec(ctx, n.Name, b.String())
-			return err
+			if primary && target == n.Name {
+				b.WriteString(stanza)
+			}
+			if _, err := x.Exec(ctx, n.Name, b.String()); err != nil {
+				return err
+			}
+			if primary && target != n.Name {
+				_, err := x.Exec(ctx, target, pgEnv(pgMajor(pg))+stanza)
+				return err
+			}
+			return nil
 		},
 	})
 }

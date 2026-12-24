@@ -127,7 +127,7 @@ func mongotSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	root := n.Name
 	deps := []string{StepID(n.Name, m.Keyword, "initiate")}
 	if !primary {
-		root = m.Get("master")
+		root = mongoRoot(x, n.Name)
 		deps = []string{StepID(n.Name, m.Keyword, "join")}
 	}
 	// The mongot user is created once, on the replica set's first node;

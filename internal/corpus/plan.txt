@@ -21,3 +21,20 @@
 7 | does not exist       | --fast ps:9.9.99
 0 | percona-xtrabackup 2.4 | os:el7 ps:5.7 pxb
 0 | (image percona/percona-server:8.4) | --fast ps:8.4
+0 | percona-xtrabackup 8.3 | ps:8.3 pxb
+0 | percona-xtrabackup 8.2 | mysql:8.2 pxb
+7 | has no version 9.1   | mysql:9.1 pxb
+0 |                      | pg:17,password=foo node1 pgbouncer:node0,password=foo
+8 | unknown option foo=  | pg:17 node1 pgbouncer:node0,foo=1
+8 | needs the full OS deploy | pg:17,user=bob,docker-image
+0 | node0 (os el8)       | --fast pg:17,user=bob node1 pg:17,master=node0
+0 | node0 (os el8)       | --fast psmdb:8.0,opts-file=files/pg-opts.conf
+8 | role=shard or role=cfg | psmdb:8.0,role=config,replica-set=rs0
+8 | needs replica-set=   | psmdb:8.0,role=shard
+8 | MongoDB Community    | ldap node1 mongodb:8.0 ldap-master:node0
+8 | nogtid must be set on both | ps:8.0,nogtid node1 ps:8.0,master=node0
+0 | master->node0        | ps:8.0,nogtid node1 ps:8.0,master=node0,nogtid
+8 | unknown provider     | -p junk ps:8.4
+8 | only crunchy exposes | k3d k8s-pxc:1.20.0,expose
+8 | expose needs a port  | ps:8.4,expose
+8 | PBM needs pbm-agent next to every mongod | minio:docker-image node1 psmdb:8.0,replica-set=rs0 node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup

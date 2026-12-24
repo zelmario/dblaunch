@@ -78,14 +78,21 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 	for _, name := range o.Existing {
 		existing[name] = true
 	}
+	// stubbed are the nodes whose steps are not run here, only stood in
+	// for: they are already deployed.
+	stubbed := map[string]bool{}
 	for _, n := range p.Nodes {
 		if existing[n.Name] || (o.Reconfigure && n.Provider != plan.ProviderOS) {
+			stubbed[n.Name] = true
 			// Steps other nodes may depend on, already done.
 			done := func(context.Context) error { return nil }
 			g.Add(engine.Step{ID: recipes.BootStep(n.Name), Node: n.Name, Run: done})
 			for _, c := range n.Components {
 				for _, phase := range []string{"configure", "initiate"} {
-					g.Add(engine.Step{ID: recipes.StepID(n.Name, c.Keyword, phase), Node: n.Name, Run: done})
+					// A k8s node may run one keyword twice (k8s-pg-standby).
+					if id := recipes.StepID(n.Name, c.Keyword, phase); !g.Has(id) {
+						g.Add(engine.Step{ID: id, Node: n.Name, Run: done})
+					}
 				}
 			}
 			continue
@@ -226,7 +233,33 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 			}
 		}
 	}
+	addStubs(g, stubbed)
 	return g, g.Validate()
+}
+
+// addStubs adds a step that does nothing for every dependency on a step of
+// a stubbed node that is missing: which steps a node had (join, an LDAP
+// restart, mongos) depends on its components, and other nodes may wait
+// for any of them. A missing step of a node deployed here is still an
+// error.
+func addStubs(g *engine.Graph, stubbed map[string]bool) {
+	var missing []string
+	seen := map[string]bool{}
+	g.Each(func(st *engine.Step) {
+		for _, d := range st.Deps {
+			if g.Has(d) || seen[d] {
+				continue
+			}
+			if name, _, ok := strings.Cut(d, "/"); ok && stubbed[name] {
+				seen[d] = true
+				missing = append(missing, d)
+			}
+		}
+	})
+	for _, d := range missing {
+		name, _, _ := strings.Cut(d, "/")
+		g.Add(engine.Step{ID: d, Node: name, Run: func(context.Context) error { return nil }})
+	}
 }
 
 // Run deploys a plan.

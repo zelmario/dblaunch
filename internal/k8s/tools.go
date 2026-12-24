@@ -23,7 +23,10 @@ import (
 
 // Pinned tool versions and their SHA-256 sums, per architecture.
 const (
-	K3dVersion     = "v5.9.0"
+	K3dVersion = "v5.9.0"
+	// K3sCgroupV1 is the k3s image for hosts on cgroup v1, where newer
+	// kubelets refuse to start.
+	K3sCgroupV1    = "v1.31.5-k3s1"
 	KubectlVersion = "v1.38.0"
 	HelmVersion    = "v3.22.2"
 )

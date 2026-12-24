@@ -16,7 +16,9 @@ import (
 // to the first node of its list on 6432; haproxy-patroni:a,b,c routes
 // 5432 to Patroni's leader and 5433 to its replicas with Patroni's REST
 // checks; haproxy-pg:a,b,c does the same with the clustercheck service
-// that pg/ppg,clustercheck runs on port 9200.
+// that pg/ppg,clustercheck runs on port 9200. A haproxy-pg backend gets
+// clustercheck without asking for it, and a Patroni backend is checked
+// through Patroni's REST API on 8008, which answers the same requests.
 func init() {
 	register("pgbouncer", Recipe{Image: pgbouncerImage, Steps: pgbouncerSteps, Checks: pgbouncerChecks})
 	register("haproxy-patroni", Recipe{Image: pgHAProxyImage, Steps: pgHAProxySteps, Checks: pgHAProxyChecks})
@@ -206,7 +208,45 @@ func pgbouncerChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	}}}
 }
 
-func pgHAProxyConfig(c *plan.Component) string {
+// pgHAProxyBackend reports whether a haproxy-pg lists the node.
+func pgHAProxyBackend(x *Ctx, name string) bool {
+	for _, o := range x.Plan.Nodes {
+		for _, c := range o.Components {
+			if c.Keyword != "haproxy-pg" {
+				continue
+			}
+			for _, m := range c.Nodes {
+				if m == name {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// pgClustercheck reports whether pgSteps runs clustercheck on the node:
+// asked for, or needed by a haproxy-pg. Patroni has its own REST checks.
+func pgClustercheck(x *Ctx, n *plan.Node, c *plan.Component) bool {
+	if hasKeyword(n, "patroni") || c.Get("start-db") == "0" {
+		return false
+	}
+	return c.Has("clustercheck") || pgHAProxyBackend(x, n.Name)
+}
+
+// pgHAProxyCheckPort returns the port HAProxy checks a backend on:
+// Patroni's REST API, or clustercheck.
+func pgHAProxyCheckPort(x *Ctx, c *plan.Component, name string) string {
+	if c.Keyword == "haproxy-patroni" || hasKeyword(x.Node(name), "patroni") {
+		return "8008"
+	}
+	return "9200"
+}
+
+// pgHAProxyConfig routes 5432 to the server that answers 200 to
+// GET /primary and 5433 to those that answer 200 to GET /replica: both
+// Patroni and dbLaunch's clustercheck answer these.
+func pgHAProxyConfig(x *Ctx, c *plan.Component) string {
 	var b strings.Builder
 	b.WriteString(`global
     maxconn 100
@@ -224,21 +264,13 @@ listen stats
     stats enable
     stats uri /stats
 `)
-	port, rw, ro := "9200", "", ""
-	if c.Keyword == "haproxy-patroni" {
-		port, rw, ro = "8008", "GET /primary", "GET /replica"
-	}
-	for _, l := range []struct{ name, bind, check, status string }{
-		{"pgReadWrite", "5432", rw, "200"}, {"pgReadOnly", "5433", ro, "206"},
+	for _, l := range []struct{ name, bind, check string }{
+		{"pgReadWrite", "5432", "GET /primary"}, {"pgReadOnly", "5433", "GET /replica"},
 	} {
-		fmt.Fprintf(&b, "listen %s\n    bind *:%s\n    option httpchk", l.name, l.bind)
-		if l.check != "" {
-			b.WriteString(" " + l.check)
-			l.status = "200"
-		}
-		fmt.Fprintf(&b, "\n    http-check expect status %s\n    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions\n", l.status)
+		fmt.Fprintf(&b, "listen %s\n    bind *:%s\n    option httpchk %s\n", l.name, l.bind, l.check)
+		b.WriteString("    http-check expect status 200\n    default-server inter 3s fall 3 rise 2 on-marked-down shutdown-sessions\n")
 		for _, n := range c.Nodes {
-			fmt.Fprintf(&b, "    server %s %s:5432 maxconn 100 check port %s\n", n, n, port)
+			fmt.Fprintf(&b, "    server %s %s:5432 maxconn 100 check port %s\n", n, n, pgHAProxyCheckPort(x, c, n))
 		}
 	}
 	return b.String()
@@ -250,7 +282,7 @@ func pgHAProxySteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	for _, m := range c.Nodes {
 		deps = append(deps, readySteps(x, m)...)
 		if c.Keyword == "haproxy-pg" {
-			if pg := componentOf(x.Node(m), isPostgres); pg != nil {
+			if pg := componentOf(x.Node(m), isPostgres); pg != nil && pgClustercheck(x, x.Node(m), pg) {
 				deps = append(deps, StepID(m, pg.Keyword, "clustercheck"))
 			}
 		}
@@ -263,7 +295,7 @@ func pgHAProxySteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 DBLAUNCH_HAPROXY
 haproxy -c -f /etc/haproxy/haproxy.cfg >/dev/null || haproxy -c -f /etc/haproxy/haproxy.cfg
 systemctl enable haproxy >/dev/null 2>&1; systemctl restart haproxy || { journalctl -u haproxy --no-pager | tail -15; exit 1; }
-`, pgHAProxyConfig(c))
+`, pgHAProxyConfig(x, c))
 			_, err := x.Exec(ctx, n.Name, script)
 			return err
 		},
@@ -304,7 +336,9 @@ func pgHAProxyChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 
 // pgClustercheckSteps adds the clustercheck service of pg/ppg,clustercheck:
 // HTTP on 9200 answers 200 on a primary, 206 on a standby and 503 when the
-// server does not answer. A systemd socket runs one check per connection.
+// server does not answer. GET /primary and GET /replica answer as
+// Patroni's REST API does: 200 when the server has that role, 503 when
+// not. A systemd socket runs one check per connection.
 func pgClustercheckSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component, after string) {
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "clustercheck"), Node: n.Name, Deps: []string{after}, Timeout: time.Minute,
@@ -312,12 +346,19 @@ func pgClustercheckSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Componen
 			script := pgEnv(pgMajor(c)) + `cat > /usr/local/bin/pgsqlchk <<DBLAUNCH_CHK
 #!/bin/bash
 # Read the request first: closing with unread data resets the connection.
-while IFS= read -r -t 2 line; do line=\${line%\$'\r'}; [ -z "\$line" ] && break; done
+req=; IFS= read -r -t 2 req || true; req=\${req%\$'\r'}
+if [ -n "\$req" ]; then
+  while IFS= read -r -t 2 line; do line=\${line%\$'\r'}; [ -z "\$line" ] && break; done
+fi
+set -- \$req; path=\${2:-/}
 r=\$(cd /tmp && runuser -u postgres -- $BIN/psql -X -h /var/run/postgresql -tAc 'SELECT pg_is_in_recovery()' 2>/dev/null)
-case "\$r" in
-  f) code="200 OK"; body="primary" ;;
-  t) code="206 Partial Content"; body="standby" ;;
-  *) code="503 Service Unavailable"; body="down" ;;
+case "\$r" in f) body=primary ;; t) body=standby ;; *) body=down ;; esac
+case "\$path:\$body" in
+  /primary:primary|/replica:standby) code="200 OK" ;;
+  /primary:*|/replica:*) code="503 Service Unavailable" ;;
+  *:primary) code="200 OK" ;;
+  *:standby) code="206 Partial Content" ;;
+  *) code="503 Service Unavailable" ;;
 esac
 printf 'HTTP/1.1 %s\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s' "\$code" "\${#body}" "\$body"
 DBLAUNCH_CHK

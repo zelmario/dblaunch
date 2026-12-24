@@ -18,6 +18,14 @@ func imagesCmd(g *globals) *cobra.Command {
 	c := &cobra.Command{
 		Use:   "images",
 		Short: "Build or publish the node images of a deploy, without deploying",
+		// images ps:8.4 printed help and exited 0: say what was meant.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return exitf(plan.CodeError, "Error: unknown images command %q: did you mean dblaunch images build %s?", args[0], strings.Join(args, " "))
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error { return cmd.Help() },
 	}
 	var push bool
 	build := &cobra.Command{

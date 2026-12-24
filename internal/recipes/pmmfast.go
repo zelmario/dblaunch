@@ -133,6 +133,11 @@ func pmmFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	var add, ready string
 	if err == nil && db != "" {
 		add, ready, err = pmmFastService(x, db, host)
+		if p := c.Get("port"); err == nil && main && p != "" {
+			// port= is the MySQL port of mysql=nodeN (a proxy, a second
+			// instance) when it is not 3306.
+			add = strings.Replace(add, "--port=3306", "--port="+p, 1)
+		}
 	}
 	if err == nil && c.Get("server") == "" {
 		err = fmt.Errorf("pmm-client from an image needs server=nodeN")

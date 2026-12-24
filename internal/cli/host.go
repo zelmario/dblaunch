@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -166,6 +165,9 @@ func execCmd(g *globals) *cobra.Command {
 			if len(before) == 1 {
 				node = before[0]
 			}
+			if err := needDocker(cmd.Context()); err != nil {
+				return err
+			}
 			idx, ok := dsl.NodeIndex(node)
 			if !ok {
 				return exitf(plan.CodeError, "%q is not a node name", node)
@@ -305,7 +307,7 @@ removed first.`,
 						{Keyword: "k3d", Options: map[string]string{"nodes": strconv.Itoa(nodes)}},
 						{Keyword: "everest", Spec: version, Options: map[string]string{"version": version}},
 					}}}}
-				cmdline := append([]string{"dblaunch"}, os.Args[1:]...)
+				cmdline := commandLine()
 				if serr := state.Save(dataDir(), s, &state.Namespace{User: s.User, Namespace: s.Namespace,
 					Deployed: time.Now().UTC(), Command: cmdline, Plan: p}); serr != nil {
 					fmt.Fprintln(g.stderr, "Warning: could not record the namespace:", serr)

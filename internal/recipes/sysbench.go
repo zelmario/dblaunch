@@ -62,6 +62,8 @@ func sysbenchSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	deps := []string{BootStep(n.Name)}
 	if tc := componentOf(x.Node(target), func(kw string) bool { return isMySQLServer(kw) || isMariaDB(kw) }); tc != nil {
 		deps = append(deps, StepID(target, tc.Keyword, "configure"))
+		// Without GTIDs a replica wired after prepare misses the tables.
+		deps = append(deps, mysqlLoadDeps(x, target)...)
 	}
 	g.Add(engine.Step{
 		ID: StepID(n.Name, c.Keyword, "prepare"), Node: n.Name, Deps: deps, Timeout: 10 * time.Minute,

@@ -61,7 +61,7 @@ func valkeyFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []st
 			n.Name, master, pass)
 		script += fmt.Sprintf("printf '%%s' %s > /data/sentinel.conf\nvalkey-sentinel /data/sentinel.conf --daemonize yes\n", shellQuote(sent))
 	}
-	script += "exec valkey-server /data/valkey.conf\n"
+	script += "exec valkey-server /data/valkey.conf \"$@\"\n"
 	return env, []string{"--entrypoint", "/bin/sh"}, []string{"-c", script}
 }
 

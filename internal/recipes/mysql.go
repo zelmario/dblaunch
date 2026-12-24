@@ -37,6 +37,18 @@ func mysqlImage(n *plan.Node, c *plan.Component, o images.OS) (images.Install, e
 	if c.Get("mysql-router") != "" {
 		pkgs = append(pkgs, r.Extras["mysql-router"]...)
 	}
+	if c.Keyword == "percona-server" && atLeast(r.Version, "8.0") {
+		// The catalogue pins Percona's Shell and Router to the server
+		// release, and Percona published none for many 8.0 releases (8.0.13
+		// to 8.0.31 on most OSes): take the newest the repository has, as
+		// the mysql keyword does, so InnoDB Cluster and Router still work.
+		if (c.Has("group-replication") || c.Has("mysql-router")) && len(r.Extras["mysql-shell"]) == 0 {
+			pkgs = append(pkgs, "percona-mysql-shell")
+		}
+		if c.Has("mysql-router") && len(r.Extras["mysql-router"]) == 0 {
+			pkgs = append(pkgs, "percona-mysql-router")
+		}
+	}
 	var repos []catalog.Repo
 	if c.Keyword == "mysql" && (c.Get("group-replication") != "" || c.Get("mysql-router") != "") {
 		// Oracle ships MySQL Shell (for the InnoDB Cluster metadata) and
@@ -135,7 +147,12 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	}
 	user, pass := c.Get("user"), c.Get("password")
 	configure := StepID(n.Name, c.Keyword, "configure")
-	sqlLoadSteps(g, x, n, c, []string{configure})
+	// start-db=0 leaves the server configured and stopped: nothing that
+	// needs it running (sql load, MyRocks, replication) can run.
+	running := c.Get("start-db") != "0"
+	if running {
+		sqlLoadSteps(g, x, n, c, append([]string{configure}, mysqlLoadDeps(x, n.Name)...))
+	}
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
@@ -147,7 +164,7 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 			if err != nil {
 				return err
 			}
-			if c.Get("rocksdb") != "" {
+			if running && c.Get("rocksdb") != "" {
 				// As anydbver: load the MyRocks engine with Percona's tool.
 				script += fmt.Sprintf("mysql -N -e \"SELECT 1 FROM information_schema.ENGINES WHERE ENGINE='ROCKSDB' AND SUPPORT IN ('YES','DEFAULT')\" | grep -q 1 || ps-admin --enable-rocksdb -uroot -p%s\n", shellQuote(pass))
 			}
@@ -156,13 +173,13 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		},
 	})
 	if c.Has("group-replication") {
-		if c.Get("start-db") != "0" {
+		if running {
 			grSteps(g, x, n, c)
 		}
 		return
 	}
 	src := c.Get("master")
-	if src == "" {
+	if src == "" || !running {
 		return
 	}
 	srcComp := mysqlComponent(x.Node(src))
@@ -177,6 +194,13 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	replicate := StepID(n.Name, c.Keyword, "replicate")
+	if srcComp.Get("start-db") == "0" {
+		g.Add(engine.Step{ID: replicate, Node: n.Name, Deps: []string{configure},
+			Run: func(context.Context) error {
+				return fmt.Errorf("%s has start-db=0: its server does not run, so %s cannot replicate from it", src, n.Name)
+			}})
+		return
+	}
 	repDeps := []string{configure, StepID(src, srcComp.Keyword, "configure")}
 	g.Add(engine.Step{
 		ID: replicate, Node: n.Name, Timeout: 2 * time.Minute, Deps: repDeps,
@@ -188,9 +212,50 @@ func mysqlSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Timeout: 4 * time.Minute,
 		Deps: []string{replicate},
 		Run: func(ctx context.Context) error {
-			return mysqlVerifyReplication(ctx, x, src, n.Name)
+			return mysqlVerifyCurrent(ctx, x, n.Name, src)
 		},
 	})
+}
+
+// mysqlLoadDeps returns the replicate steps that a load of data on node
+// (sql=, sysbench prepare) must wait for: those of the nogtid replicas
+// below it, directly or through other replicas. A nogtid replica starts
+// at the binary log position its source reports when the replicate step
+// runs, so a write made before that position never reaches it.
+func mysqlLoadDeps(x *Ctx, node string) []string {
+	var deps []string
+	seen := map[string]bool{node: true}
+	var walk func(string)
+	walk = func(src string) {
+		for _, n := range x.Plan.Nodes {
+			c := asyncReplicaOf(n, src)
+			if c == nil || seen[n.Name] {
+				continue
+			}
+			seen[n.Name] = true
+			if c.Has("nogtid") {
+				deps = append(deps, StepID(n.Name, c.Keyword, "replicate"))
+			}
+			walk(n.Name)
+		}
+	}
+	walk(node)
+	return deps
+}
+
+// isAsyncServer reports whether a keyword runs a server that takes part
+// in MySQL-protocol async replication.
+func isAsyncServer(kw string) bool { return isMySQLServer(kw) || isMariaDB(kw) }
+
+// asyncReplicaOf returns the server component of n when it is a running
+// asynchronous replica of src, with a replicate step.
+func asyncReplicaOf(n *plan.Node, src string) *plan.Component {
+	c := componentOf(n, isAsyncServer)
+	if c == nil || c.Get("master") != src || c.Get("start-db") == "0" ||
+		c.Has("galera") || c.Has("group-replication") || isRouterNode(c) {
+		return nil
+	}
+	return c
 }
 
 func mysqlComponent(n *plan.Node) *plan.Component {
@@ -269,8 +334,8 @@ func mysqlUserSQL(user, pass string, mariadb bool) string {
 
 func mysqlReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Component, user, pass string) error {
 	v := mysqlVersion(c)
-	if replicating(ctx, x, replica, replicaStatus(v)) {
-		return nil // a rerun (playbook) of a replica that already works
+	if wired, err := mysqlReplicaWired(ctx, x, replica, src); err != nil || wired {
+		return err
 	}
 	var sql string
 	switch {
@@ -295,7 +360,7 @@ func mysqlReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Co
 	if _, err := x.Exec(ctx, replica, "mysql <<'DBLAUNCH_SQL'\n"+sql+"\n"+start+"\nDBLAUNCH_SQL\n"); err != nil {
 		return err
 	}
-	return waitFor(ctx, 90*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+	err := waitFor(ctx, 90*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, replica, replicaStatus(v))
 		if err != nil {
 			return false, "", err
@@ -306,6 +371,180 @@ func mysqlReplicate(ctx context.Context, x *Ctx, replica, src string, c *plan.Co
 		}
 		return false, fmt.Sprintf("io=%s sql=%s %s", io, sqlRun, lastErr), nil
 	})
+	if err != nil {
+		return err
+	}
+	_, err = x.Exec(ctx, replica, "touch "+replicaMarker)
+	return err
+}
+
+// replicaMarker records on a node that dbLaunch wired its replication
+// once. A rerun never wires it again: after a failover or switchover
+// (Orchestrator, a manual one) the node may be a primary now.
+const replicaMarker = "/root/.dblaunch-replica"
+
+// mysqlReplicaWired tells whether a rerun (playbook) must leave a
+// replica's replication alone: dbLaunch wired it before, it replicates
+// from some server already, or the planned source now replicates from
+// it, which means a switchover made it the primary. Wiring it to the
+// planned source then would make circular replication.
+func mysqlReplicaWired(ctx context.Context, x *Ctx, replica, src string) (bool, error) {
+	if out, err := x.Exec(ctx, replica, "[ -f "+replicaMarker+" ] && echo wired || true"); err != nil {
+		return false, err
+	} else if strings.TrimSpace(out) == "wired" {
+		return true, nil
+	}
+	st, err := readReplStatus(ctx, x, replica)
+	if err != nil {
+		return false, err
+	}
+	if st.Source != "" {
+		if st.running() || x.nodeName(st.Source) != src {
+			return true, nil
+		}
+		// Our own earlier attempt that failed: wire it again.
+	}
+	if sc := componentOf(x.Node(src), isAsyncServer); sc != nil && sc.Get("master") == replica {
+		return false, nil // master-master in the plan: both sides replicate
+	}
+	if ss, err := readReplStatus(ctx, x, src); err == nil && x.nodeName(ss.Source) == replica {
+		return true, nil
+	}
+	return false, nil
+}
+
+// replStatus is a server's replication state as SHOW REPLICA STATUS
+// gives it. Source is empty when no replication is configured.
+type replStatus struct{ Source, IO, SQL, Err string }
+
+func (s replStatus) running() bool { return s.IO == "Yes" && s.SQL == "Yes" }
+
+// readReplStatus reads a server's replication state, whatever its
+// version (SHOW REPLICA STATUS is 8.0.22+, MariaDB 10.5.1+).
+func readReplStatus(ctx context.Context, x *Ctx, node string) (replStatus, error) {
+	out, err := x.Exec(ctx, node, `mysql --vertical -e "SHOW REPLICA STATUS" 2>/dev/null || mysql --vertical -e "SHOW SLAVE STATUS"`)
+	if err != nil {
+		return replStatus{}, err
+	}
+	var st replStatus
+	st.IO, st.SQL, st.Err = parseReplicaStatus(out)
+	for _, line := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if ok && (k == "Source_Host" || k == "Master_Host") && st.Source == "" {
+			st.Source = strings.TrimSpace(v)
+		}
+	}
+	return st, nil
+}
+
+// nodeName maps a host name a server reports (report_host, a replica's
+// source) to a node of the plan; it returns host unchanged when no node
+// matches.
+func (x *Ctx) nodeName(host string) string {
+	if host == "" || x.Node(host) != nil {
+		return host
+	}
+	if short, _, ok := strings.Cut(host, "."); ok && x.Node(short) != nil {
+		return short
+	}
+	for _, n := range x.Plan.Nodes {
+		if x.Container(n.Name) == host {
+			return n.Name
+		}
+	}
+	return host
+}
+
+// mysqlChainTop follows the replication sources up from node and
+// returns the server at the top, which takes the writes. In circular
+// replication it returns node's own source.
+func mysqlChainTop(ctx context.Context, x *Ctx, node string) (string, error) {
+	st, err := readReplStatus(ctx, x, node)
+	if err != nil || st.Source == "" {
+		return node, err
+	}
+	first := x.nodeName(st.Source)
+	cur := first
+	seen := map[string]bool{node: true}
+	for !seen[cur] {
+		seen[cur] = true
+		if x.Node(cur) == nil {
+			return "", fmt.Errorf("%s replicates from %s, which is not a node of this deploy", node, cur)
+		}
+		st, err := readReplStatus(ctx, x, cur)
+		if err != nil {
+			return "", err
+		}
+		if st.Source == "" {
+			return cur, nil
+		}
+		cur = x.nodeName(st.Source)
+	}
+	return first, nil
+}
+
+// mysqlVerifyCurrent proves a server that was deployed as a replica of
+// planned still works in the topology it has now, which a failover or
+// switchover may have changed: if it replicates, its threads run and a
+// write on the top of its chain reaches it; if it no longer replicates,
+// it was promoted and must accept writes.
+func mysqlVerifyCurrent(ctx context.Context, x *Ctx, node, planned string) error {
+	st, err := readReplStatus(ctx, x, node)
+	if err != nil {
+		return err
+	}
+	if st.Source == "" {
+		if planned == "" {
+			return nil
+		}
+		out, err := x.Exec(ctx, node, `mysql -N -e "SELECT @@global.read_only"`)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "0" {
+			return fmt.Errorf("%s has no replication source and is read-only: neither a replica of %s nor a primary", node, planned)
+		}
+		return nil // promoted by a failover or switchover
+	}
+	if !st.running() {
+		return fmt.Errorf("replication from %s: io=%s sql=%s %s", x.nodeName(st.Source), st.IO, st.SQL, st.Err)
+	}
+	top, err := mysqlChainTop(ctx, x, node)
+	if err != nil {
+		return err
+	}
+	return mysqlVerifyReplication(ctx, x, top, node)
+}
+
+// mysqlCurrentPrimary returns the server of an async topology that takes
+// the writes now: the one that replicates from nobody. After a failover
+// the old source may replicate from nobody too; the primary is then the
+// one the most servers replicate from, and planned on a tie. Servers that
+// do not answer are left out of the candidates.
+func mysqlCurrentPrimary(ctx context.Context, x *Ctx, planned string, nodes []string) string {
+	var cands []string
+	fans := map[string]int{}
+	for _, n := range nodes {
+		st, err := readReplStatus(ctx, x, n)
+		if err != nil {
+			continue
+		}
+		if st.Source == "" {
+			cands = append(cands, n)
+		} else {
+			fans[x.nodeName(st.Source)]++
+		}
+	}
+	best := ""
+	for _, c := range cands {
+		if best == "" || fans[c] > fans[best] || (fans[c] == fans[best] && c == planned) {
+			best = c
+		}
+	}
+	if best == "" {
+		return planned
+	}
+	return best
 }
 
 func kwSource(v, s string) string {
@@ -332,16 +571,6 @@ func changeSource(v, src, user, pass, position string) string {
 		}
 	}
 	return s + ";"
-}
-
-// replicating tells whether a replica's IO and SQL threads both run.
-func replicating(ctx context.Context, x *Ctx, replica, status string) bool {
-	out, err := x.Exec(ctx, replica, status+" 2>/dev/null || true")
-	if err != nil {
-		return false
-	}
-	io, sqlRun, _ := parseReplicaStatus(out)
-	return io == "Yes" && sqlRun == "Yes"
 }
 
 func replicaStatus(v string) string {
@@ -422,23 +651,23 @@ func mysqlChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	}
 	src := c.Get("master")
 	if src == "" {
-		return checks
+		// A source may replicate itself after a switchover made one of its
+		// replicas the primary.
+		hasReplicas := false
+		for _, m := range x.Plan.Nodes {
+			hasReplicas = hasReplicas || asyncReplicaOf(m, n.Name) != nil
+		}
+		if !hasReplicas {
+			return checks
+		}
+		return append(checks, Check{Name: "replication into " + n.Name + " works, if a switchover made it a replica", Run: func(ctx context.Context) error {
+			return mysqlVerifyCurrent(ctx, x, n.Name, "")
+		}})
 	}
-	v := mysqlVersion(c)
-	return append(checks,
-		Check{Name: "replica threads running from " + src, Run: func(ctx context.Context) error {
-			out, err := x.Exec(ctx, n.Name, replicaStatus(v))
-			if err != nil {
-				return err
-			}
-			io, sql, lastErr := parseReplicaStatus(out)
-			if io != "Yes" || sql != "Yes" {
-				return fmt.Errorf("io=%s sql=%s %s", io, sql, lastErr)
-			}
-			return nil
-		}},
-		Check{Name: "a write on " + src + " reaches " + n.Name, Run: func(ctx context.Context) error {
-			return mysqlVerifyReplication(ctx, x, src, n.Name)
-		}},
-	)
+	// The current topology, not the planned one: after a failover or
+	// switchover the source of this node, or the node itself, may be the
+	// primary.
+	return append(checks, Check{Name: "replica threads run and a write on the current primary reaches " + n.Name, Run: func(ctx context.Context) error {
+		return mysqlVerifyCurrent(ctx, x, n.Name, src)
+	}})
 }

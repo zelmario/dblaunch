@@ -153,8 +153,9 @@ func InstallCertManager(ctx context.Context, kc string, c *plan.Component) error
 
 // InstallOperator installs an operator in its namespace and applies its
 // database cluster.
-// t, when not nil, is where the cluster sends its backups.
-func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Target) error {
+// t, when not nil, is where the cluster sends its backups. pmm says the
+// node runs k8s-pmm, which must be ready: the cluster is monitored by it.
+func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Target, pmm bool) error {
 	op, ok := Operators[c.Keyword]
 	if !ok {
 		return fmt.Errorf("%s is not supported by this build yet", c.Keyword)
@@ -177,7 +178,7 @@ func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Tar
 		return installCrunchy(ctx, kc, c, ns, ver, t)
 	}
 	if c.Has("helm") {
-		return installHelm(ctx, kc, c, op, ns, ver, t)
+		return installHelm(ctx, kc, c, op, ns, ver, t, pmm)
 	}
 	bundle, err := fetch(ctx, raw(op.Repo, ver, "deploy/bundle.yaml"))
 	if err != nil {
@@ -221,6 +222,15 @@ func InstallOperator(ctx context.Context, kc string, c *plan.Component, t *S3Tar
 	}
 	if err := applyObjects(ctx, kc, ns, extra); err != nil {
 		return err
+	}
+	if pmm && PMMMonitored(c) {
+		sec, err := wirePMM(ctx, kc, c, ver, cr)
+		if err != nil {
+			return err
+		}
+		if err := applyPMMSecret(ctx, kc, ns, sec); err != nil {
+			return err
+		}
 	}
 	b, _ := json.Marshal(cr)
 	// The operator's webhook and CRDs may need a moment after the bundle.
@@ -552,6 +562,33 @@ func Query(ctx context.Context, kc string, c *plan.Component) error {
 	if strings.TrimSpace(lastLine(out)) != "1" {
 		return fmt.Errorf("query in %s/%s returned %q", ns, pod, strings.TrimSpace(out))
 	}
+	dbv := c.Get("db-version")
+	if dbv == "" {
+		return nil
+	}
+	// db-version= must be the server that runs, not only an image that
+	// was asked for: the same query, for the version.
+	ver := map[string]string{"psql": "SHOW server_version", "mysql": "SELECT VERSION()"}
+	vcmd := append([]string(nil), cmd...)
+	switch {
+	case c.Keyword == "percona-server-mongodb-operator":
+		vcmd[len(vcmd)-1] = strings.Replace(vcmd[len(vcmd)-1], `--eval "$E"`, `--eval "db.version()"`, 1)
+	case len(vcmd) > 0 && vcmd[len(vcmd)-1] == "SELECT 1":
+		tool := "psql"
+		if strings.Contains(strings.Join(vcmd, " "), "mysql") {
+			tool = "mysql"
+		}
+		vcmd[len(vcmd)-1] = ver[tool]
+	}
+	out, err = Kubectl(ctx, kc, append([]string{"-n", ns, "exec", pod, "-c", container, "--"}, vcmd...)...)
+	if err != nil {
+		return err
+	}
+	got := strings.TrimSpace(lastLine(out))
+	want, _, _ := strings.Cut(dbv, "-")
+	if !strings.HasPrefix(got, want) {
+		return fmt.Errorf("%s/%s runs %s, not db-version=%s", ns, pod, got, dbv)
+	}
 	return nil
 }
 
@@ -760,14 +797,19 @@ func pmmChart(ctx context.Context, pmm string) (string, error) {
 
 // InstallPMM installs PMM Server with Percona's Helm chart in namespace
 // monitoring, admin password secret, the default of every database.
-func InstallPMM(ctx context.Context, kc string, c *plan.Component) error {
-	ver := version(c, DefaultPMM)
+// comps are the node's components: the operators it monitors decide the
+// default version.
+func InstallPMM(ctx context.Context, kc string, c *plan.Component, comps []*plan.Component) error {
+	ver, err := PMMVersion(ctx, c, comps)
+	if err != nil {
+		return err
+	}
 	chart, err := pmmChart(ctx, ver)
 	if err != nil {
 		return err
 	}
 	args := []string{"upgrade", "--install", "pmm", "pmm", "--repo", perconaCharts, "--version", chart,
-		"-n", "monitoring", "--create-namespace", "--set", "secret.pmm_password=" + PMMPassword,
+		"-n", PMMNamespace, "--create-namespace", "--set", "secret.pmm_password=" + PMMPassword,
 		"--set", "image.tag=" + ver, "--wait", "--timeout", "10m"}
 	if cpus := c.Get("cpus"); cpus != "" {
 		args = append(args, "--set", "resources.limits.cpu="+cpus)

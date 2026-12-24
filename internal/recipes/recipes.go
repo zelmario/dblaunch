@@ -25,6 +25,9 @@ type Ctx struct {
 
 	mu     sync.Mutex
 	shared map[string]string
+
+	// exec replaces node.Exec in tests.
+	exec func(ctx context.Context, node, script string) (string, error)
 }
 
 // Shared returns the value stored under key for this deploy, calling gen
@@ -64,6 +67,9 @@ func (x *Ctx) Container(n string) string { return x.Scope.Container(n) }
 
 // Exec runs a script on a node.
 func (x *Ctx) Exec(ctx context.Context, n, script string) (string, error) {
+	if x.exec != nil {
+		return x.exec(ctx, n, script)
+	}
 	return node.Exec(ctx, x.Container(n), script)
 }
 

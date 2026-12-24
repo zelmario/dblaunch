@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/zelmario/dblaunch/internal/corpus"
-	"os"
 	"sort"
 	"sync"
 	"time"
@@ -19,14 +18,31 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zelmario/dblaunch/internal/dsl"
 	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
 // buildPlan validates deploy arguments and resolves every version.
 func buildPlan(g *globals, args []string, keep, fast bool) (*plan.Plan, error) {
-	if g.provider == "docker-image" {
+	switch g.provider {
+	case "", "docker":
+	case "docker-image":
 		fast = true
+	case "kubectl":
+		// -p kubectl is provider:kubectl on every node: the operators go
+		// to the current kube context instead of a new k3d cluster.
+		withProvider := []string{"provider:kubectl"}
+		for _, a := range args {
+			withProvider = append(withProvider, a)
+			if _, isNode := dsl.NodeIndex(a); isNode {
+				withProvider = append(withProvider, "provider:kubectl")
+			}
+		}
+		args = withProvider
+	default:
+		return nil, &ExitError{Code: plan.CodeUnknownOption,
+			Err: fmt.Errorf("Error: unknown provider %q: use docker, docker-image or kubectl", g.provider)}
 	}
 	o := plan.Options{Namespace: g.scope().Namespace, Fast: fast, Arch: g.arch(), Keep: keep}
 	cat, err := loadCatalog()
@@ -37,7 +53,7 @@ func buildPlan(g *globals, args []string, keep, fast bool) (*plan.Plan, error) {
 	p, errs := plan.Build(args, o)
 	if errs != nil {
 		if g.json {
-			_ = g.printJSON(errs)
+			_ = g.printJSON(map[string]any{"ok": false, "code": errs.ExitCode(), "problems": errs.Problems})
 			return nil, &ExitError{Code: errs.ExitCode(), Err: fmt.Errorf("")}
 		}
 		return nil, &ExitError{Code: errs.ExitCode(), Err: errs}
@@ -102,6 +118,15 @@ func planCmd(g *globals) *cobra.Command {
 			}
 			for _, n := range p.Nodes {
 				n.Image = deploy.NodeImage(n, defaultTag)
+			}
+			// The deploy's own step graph: a topology deploy would refuse
+			// (a KDC on el8, a standby without storage...) fails here too.
+			if _, err := deploy.Build(p, deploy.Options{Scope: g.scope(), Keep: keep, DefaultTag: defaultTag}); err != nil {
+				if g.json {
+					_ = g.printJSON(map[string]any{"ok": false, "code": plan.CodeUnknownOption, "error": err.Error()})
+					return &ExitError{Code: plan.CodeUnknownOption, Err: fmt.Errorf("")}
+				}
+				return &ExitError{Code: plan.CodeUnknownOption, Err: fmt.Errorf("Error: %v", err)}
 			}
 			if err := deploy.Preflight(cmd.Context(), p, defaultTag); err != nil {
 				if g.json {
@@ -307,21 +332,31 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 	if prog != nil {
 		prog.Close()
 	}
-	created := keep
+	created, cleaned, preflightFailed := keep, false, false
 	if res != nil {
 		for _, r := range res.Steps {
-			if strings.HasSuffix(r.Step, "/create") && (r.Status == engine.Succeeded || r.Status == engine.Failed) {
+			ran := r.Status == engine.Succeeded || r.Status == engine.Failed
+			switch {
+			case r.Step == "namespace/clean" && r.Status == engine.Succeeded:
+				cleaned = true
+			case r.Step == "namespace/preflight" && r.Status == engine.Failed:
+				preflightFailed = true
+			case ran && strings.HasPrefix(r.Step, "node"):
+				// A node step ran: an OS or image container, or an
+				// operator on a cluster that already existed.
 				created = true
 			}
 		}
-		if !created {
-			// Nothing was created: a record would make info show nodes
-			// that never existed. The namespace may have been cleaned.
+		if !created && cleaned {
+			// The old environment is gone and nothing new exists: a
+			// record would make info show nodes that never existed. When
+			// the deploy stopped before the clean (a version that does
+			// not exist), the old environment and its record stay.
 			_ = state.Remove(dataDir(), g.scope())
 		}
 	}
 	if res != nil && created {
-		cmd := append([]string{"dblaunch"}, os.Args[1:]...)
+		cmd := commandLine()
 		if serr := state.Save(dataDir(), g.scope(), &state.Namespace{User: g.scope().User, Namespace: g.scope().Namespace,
 			Deployed: time.Now().UTC(), Command: cmd, Plan: full}); serr != nil {
 			fmt.Fprintln(g.stderr, "Warning: could not record the namespace:", serr)
@@ -335,9 +370,17 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		}
 		return exitf(plan.CodeError, "Error: %v", err)
 	}
+	code := plan.CodeDeployFailed
+	if preflightFailed {
+		code = plan.CodeUnknownVersion // as plan answers for the same command
+	}
 	if g.json {
 		_ = g.printJSON(map[string]any{"ok": err == nil, "namespace": res.Namespace,
-			"duration_ns": res.Duration, "error": errString(err)})
+			"duration_ns": res.Duration, "error": errString(err), "code": map[bool]int{true: 0, false: code}[err == nil]})
+		if err != nil {
+			// The result above is the error report: one JSON document.
+			return &ExitError{Code: code, Err: fmt.Errorf("")}
+		}
 	} else if err == nil {
 		fmt.Fprintf(g.stdout, "Deployed namespace %s in %.1fs.\n", res.Namespace, res.Duration.Seconds())
 		if ns, lerr := state.Load(dataDir(), g.scope()); lerr == nil {
@@ -346,7 +389,7 @@ func runDeploy(g *globals, p *plan.Plan, keep bool) error {
 		}
 	}
 	if err != nil {
-		return exitf(plan.CodeDeployFailed, "Error: deploy failed: %v", err)
+		return exitf(code, "Error: deploy failed: %v", err)
 	}
 	return nil
 }

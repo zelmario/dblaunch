@@ -8,6 +8,10 @@ set -u
 BIN=dblaunch
 while getopts b: o; do case $o in b) BIN=$OPTARG ;; *) exit 2 ;; esac; done
 CASES=${CASES:-$(dirname "$0")/../../internal/corpus/plan.txt}
+CASES=$(realpath "$CASES")
+case $BIN in */*) BIN=$(realpath "$BIN") ;; esac
+# Cases name files next to them: opts-file=files/pg-opts.conf.
+cd "$(dirname "$CASES")" || exit 2
 fail=0; n=0
 while IFS='|' read -r want text args; do
   want=$(echo $want); text=$(echo "$text" | sed 's/^ *//; s/ *$//'); args=$(echo $args)

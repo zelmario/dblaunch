@@ -218,6 +218,14 @@ func versionsCmd(g *globals) *cobra.Command {
   dblaunch --json versions ps    # machine-readable`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Docker and Go call them amd64 and arm64; the catalogue keeps
+			// the package names.
+			switch arch {
+			case "amd64":
+				arch = "x86_64"
+			case "arm64":
+				arch = "aarch64"
+			}
 			cat, err := loadCatalog()
 			if err != nil {
 				return err

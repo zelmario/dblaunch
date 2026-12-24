@@ -198,6 +198,9 @@ already wired) does not stop the others; verify runs at the end and sets
 the exit code.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := needDocker(cmd.Context()); err != nil {
+				return err
+			}
 			s := g.scope()
 			ns, err := state.Load(dataDir(), s)
 			if errors.Is(err, state.ErrNone) {
@@ -213,6 +216,9 @@ the exit code.`,
 				}
 			}
 			if osNodes == 0 {
+				if g.json {
+					return g.printJSON(map[string]any{"ok": true, "namespace": s.Namespace, "configured": 0})
+				}
 				fmt.Fprintf(g.stdout, "No OS nodes with components in namespace %s, nothing to configure.\n", s.Namespace)
 				return nil
 			}
@@ -446,7 +452,7 @@ func createBareNodes(g *globals, nodes []bareNode) error {
 		}
 	}
 	sort.SliceStable(p.Nodes, func(i, j int) bool { return p.Nodes[i].Index < p.Nodes[j].Index })
-	cmdline := append([]string{"dblaunch"}, os.Args[1:]...)
+	cmdline := commandLine()
 	if err := state.Save(dataDir(), s, &state.Namespace{User: s.User, Namespace: s.Namespace,
 		Deployed: time.Now().UTC(), Command: cmdline, Plan: p}); err != nil {
 		fmt.Fprintln(g.stderr, "Warning: could not record the namespace:", err)

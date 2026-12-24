@@ -11,6 +11,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/catalog"
 	"github.com/zelmario/dblaunch/internal/engine"
 	"github.com/zelmario/dblaunch/internal/images"
+	"github.com/zelmario/dblaunch/internal/keywords"
 	"github.com/zelmario/dblaunch/internal/plan"
 )
 
@@ -137,7 +138,44 @@ initial-cluster-token: %[4]s
 `, n.Name, cluster, strings.Join(peers, ","), token)
 }
 
-func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archive string, logical bool, opts []string) string {
+// patroniScope returns the Patroni scope (cluster name) of a node's
+// cluster, the same on every member: the first node's patroni cluster=,
+// or its pg cluster= when patroni's is the default, so the scope and the
+// cluster pmm-client reports agree.
+func patroniScope(x *Ctx, node string) string {
+	root, _ := patroniCluster(x.Plan, node)
+	rn := x.Node(root)
+	// plan already gave patroni pg's cluster= when only pg had one.
+	if pc := patroniComponent(rn); pc != nil && pc.Get("cluster") != "" {
+		return pc.Get("cluster")
+	}
+	return keywords.DefaultCluster
+}
+
+// patroniExternalSlots returns the physical slots that others create on
+// the members of a cluster: plain pg replicas of a member (slot_nodeN)
+// and Barman streaming from one. Patroni drops slots it does not know
+// unless ignore_slots lists them.
+func patroniExternalSlots(x *Ctx, members []string) []string {
+	in := map[string]bool{}
+	for _, m := range members {
+		in[m] = true
+	}
+	var slots []string
+	seen := map[string]bool{}
+	for _, o := range x.Plan.Nodes {
+		if pc := pgComponent(o); pc != nil && !hasKeyword(o, "patroni") && in[pc.Get("master")] && pc.Get("wal") != "logical" {
+			slots = append(slots, "slot_"+o.Name)
+		}
+		if b := componentOf(o, func(kw string) bool { return kw == "barman" }); b != nil && in[b.Get("source")] && b.Get("method") == "streaming-only" && !seen["barman"] {
+			seen["barman"] = true
+			slots = append(slots, "barman")
+		}
+	}
+	return slots
+}
+
+func patroniConfig(n *plan.Node, pg, c *plan.Component, scope string, members []string, archive string, logical bool, opts, slots []string) string {
 	pass := pg.Get("password")
 	walLevel := "replica"
 	if logical {
@@ -147,7 +185,11 @@ func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archiv
 	// keeps equal on every member (max_connections, wal_level...) from
 	// the cluster configuration, and the others from the member's own.
 	var dcsOpts, localOpts string
+	optsPreload := false
 	for _, o := range opts {
+		if strings.HasPrefix(strings.ToLower(o), "shared_preload_libraries:") {
+			optsPreload = true // merged with pg_tde by the caller
+		}
 		dcsOpts += "        " + o + "\n"
 		localOpts += "    " + o + "\n"
 	}
@@ -172,10 +214,18 @@ func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archiv
 	if pgTDE(pg) != "" {
 		// pg_tde from the first start, and its own tools to clone and
 		// rewind encrypted members.
-		syncParams = "    shared_preload_libraries: pg_tde\n" + syncParams
+		if !optsPreload {
+			syncParams = "    shared_preload_libraries: pg_tde\n" + syncParams
+		}
 		syncBackup += "  bin_name:\n    pg_basebackup: pg_tde_basebackup\n    pg_rewind: pg_tde_rewind\n"
 	}
-	return strings.NewReplacer("DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup,
+	// Logical slots belong to subscriptions, and the physical slots
+	// listed belong to replicas and tools outside the cluster.
+	ignore := "    ignore_slots:\n    - type: logical\n"
+	for _, sl := range slots {
+		ignore += "    - name: " + sl + "\n      type: physical\n"
+	}
+	return strings.NewReplacer("DBLAUNCH_IGNORE_SLOTS", ignore, "DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup,
 		"DBLAUNCH_WAL_LEVEL", walLevel, "DBLAUNCH_DCS_OPTS", dcsOpts, "DBLAUNCH_LOCAL_OPTS", localOpts).Replace(fmt.Sprintf(`scope: %[1]s
 name: %[2]s
 restapi:
@@ -189,7 +239,7 @@ bootstrap:
     loop_wait: 10
     retry_timeout: 10
     maximum_lag_on_failover: 1048576
-%[6]s    postgresql:
+DBLAUNCH_IGNORE_SLOTS%[6]s    postgresql:
       use_pg_rewind: true
       use_slots: true
       parameters:
@@ -205,13 +255,17 @@ DBLAUNCH_DCS_OPTS  initdb:
     - encoding: UTF8
     - data-checksums
     - no-sync
+postgresql:
+  # Patroni writes pg_hba.conf from this list at every start and reload:
+  # Kerberos and LDAP add their lines here. Replication is open to every
+  # user with md5, as on a server without Patroni, so plain replicas and
+  # Barman connect too.
   pg_hba:
     - local all all peer
-    - host replication replicator 127.0.0.1/32 md5
-    - host replication replicator 0.0.0.0/0 md5
+    - host replication all 127.0.0.1/32 md5
+    - host replication all 0.0.0.0/0 md5
     - host all all 127.0.0.1/32 md5
     - host all all 0.0.0.0/0 md5
-postgresql:
   listen: 0.0.0.0:5432
   connect_address: %[2]s:5432
   data_dir: DBLAUNCH_DATA
@@ -235,7 +289,7 @@ tags:
   noloadbalance: false
   clonefrom: false
   nosync: false
-`, c.Get("cluster"), n.Name, strings.Join(etcd, ","), q(pass), q(archive), standby))
+`, scope, n.Name, strings.Join(etcd, ","), q(pass), q(archive), standby))
 }
 
 func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
@@ -246,12 +300,13 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		return
 	}
 	root, members := patroniCluster(x.Plan, n.Name)
+	scope := patroniScope(x, n.Name)
 	etcd := StepID(n.Name, c.Keyword, "etcd")
 	g.Add(engine.Step{
 		ID: etcd, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 2 * time.Minute,
 		Run: func(ctx context.Context) error {
-			token := x.Scope.Namespace + "-" + c.Get("cluster") + "-" + root
-			_, err := x.Exec(ctx, n.Name, etcdScript(n, c.Get("cluster"), members, token))
+			token := x.Scope.Namespace + "-" + scope + "-" + root
+			_, err := x.Exec(ctx, n.Name, etcdScript(n, scope, members, token))
 			return err
 		},
 	})
@@ -267,15 +322,17 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		// Replicas clone the leader once it runs, and once its pg_tde keys
 		// exist when it encrypts.
 		deps = append(deps, StepID(root, c.Keyword, "start"))
-		if rpg := componentOf(x.Node(root), isPostgres); rpg != nil && pgTDE(rpg) != "" {
-			deps = append(deps, StepID(root, rpg.Keyword, "tde"))
+		if pgHasTDEStep(x, root) {
+			deps = append(deps, StepID(root, componentOf(x.Node(root), isPostgres).Keyword, "tde"))
 		}
 	} else if s := c.Get("standby"); s != "" {
-		// A standby cluster copies a running primary cluster.
-		if sc := patroniComponent(x.Node(s)); sc != nil {
-			deps = append(deps, StepID(s, c.Keyword, "start"))
-		} else if sp := componentOf(x.Node(s), isPostgres); sp != nil {
-			deps = append(deps, StepID(s, sp.Keyword, "configure"))
+		// A standby cluster copies a running primary cluster, and its
+		// pg_tde keys once they exist.
+		if sp := pgComponent(x.Node(s)); sp != nil {
+			deps = append(deps, pgReadyStep(x, s))
+			if pgHasTDEStep(x, s) {
+				deps = append(deps, StepID(s, sp.Keyword, "tde"))
+			}
 		}
 	}
 	g.Add(engine.Step{
@@ -300,7 +357,13 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 					return err
 				}
 			}
-			params, order, err := pgOptsParameters(pg)
+			if s := c.Get("standby"); s != "" && root == n.Name {
+				if err := patroniStandbySource(ctx, x, s, n.Name, pg); err != nil {
+					return err
+				}
+			}
+			// shared_preload_libraries from opts-file keeps pg_tde.
+			params, order, err := pgOptsMerged(pg, pgTDEConf(pg))
 			if err != nil {
 				return err
 			}
@@ -309,7 +372,7 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 				b, _ := json.Marshal(params[k])
 				opts = append(opts, k+": "+string(b))
 			}
-			if _, err := x.Exec(ctx, n.Name, patroniStartScript(n, pg, c, members, archive, pgLogicalWAL(x, n, pg), opts)); err != nil {
+			if _, err := x.Exec(ctx, n.Name, patroniStartScript(n, pg, c, scope, members, archive, pgLogicalWAL(x, n, pg), opts, patroniExternalSlots(x, members))); err != nil {
 				return err
 			}
 			if err := patroniWait(ctx, x, n.Name, c.Get("standby") != ""); err != nil {
@@ -343,6 +406,33 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		ID: StepID(n.Name, c.Keyword, "verify"), Node: n.Name, Deps: vdeps, Timeout: 2 * time.Minute,
 		Run: func(ctx context.Context) error { return patroniVerify(ctx, x, n.Name, root, len(members)) },
 	})
+}
+
+// patroniStandbySource prepares the source of a standby cluster. The
+// standby leader connects as Patroni's replication user, replicator,
+// which only a Patroni source has: a plain pg source gets the role, with
+// the standby's password. A source that encrypts with pg_tde hands its
+// keys over, so the standby can read the copy.
+func patroniStandbySource(ctx context.Context, x *Ctx, src, node string, pg *plan.Component) error {
+	sp := pgComponent(x.Node(src))
+	if sp == nil {
+		return fmt.Errorf("standby=%s: %s runs no PostgreSQL server", src, src)
+	}
+	if pgTDE(sp) != "" && pgTDE(pg) == "" {
+		return fmt.Errorf("%s encrypts with pg_tde: add tde to the standby cluster too, so it can read the copy", src)
+	}
+	if pgTDE(pg) != "" {
+		if err := pgTDECopyKeys(ctx, x, src, node, pg); err != nil {
+			return err
+		}
+	}
+	if hasKeyword(x.Node(src), "patroni") {
+		return nil
+	}
+	_, err := x.Exec(ctx, src, pgEnv(pgMajor(sp))+psql(fmt.Sprintf(
+		"SELECT 'CREATE ROLE replicator LOGIN REPLICATION PASSWORD ' || quote_literal(%s) WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'replicator')\\gexec",
+		sqlString(pg.Get("password")))))
+	return err
 }
 
 func etcdScript(n *plan.Node, cluster string, members []string, token string) string {
@@ -381,7 +471,7 @@ func etcdEndpoints(members []string) string {
 	return strings.Join(e, ",")
 }
 
-func patroniStartScript(n *plan.Node, pg, c *plan.Component, members []string, archive string, logical bool, opts []string) string {
+func patroniStartScript(n *plan.Node, pg, c *plan.Component, scope string, members []string, archive string, logical bool, opts, slots []string) string {
 	var b strings.Builder
 	b.WriteString(pgEnv(pgMajor(pg)))
 	// A rerun (playbook) must not wipe a member that runs: the script
@@ -420,7 +510,7 @@ echo 'export PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml' > /etc/profile.d/d
 grep -qs PATRONICTL_CONFIG_FILE /root/.bash_profile || echo 'export PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml' >> /root/.bash_profile
 systemctl daemon-reload
 systemctl enable --now patroni >/dev/null 2>&1 || { journalctl -u patroni --no-pager | tail -20; exit 1; }
-`, patroniConfig(n, pg, c, members, archive, logical, opts))
+`, patroniConfig(n, pg, c, scope, members, archive, logical, opts, slots))
 	return b.String()
 }
 
@@ -492,13 +582,64 @@ func patroniVerify(ctx context.Context, x *Ctx, node, root string, size int) err
 	if leader == "" {
 		return fmt.Errorf("patronictl list shows no leader")
 	}
-	if node == leader {
-		return nil
-	}
 	if x.Node(leader) == nil {
 		return fmt.Errorf("the Patroni leader %s is not a node of this deploy", leader)
 	}
-	return pgVerifyStreaming(ctx, x, node, leader)
+	if node != leader {
+		return pgVerifyStreaming(ctx, x, node, leader)
+	}
+	if s := patroniComponent(x.Node(root)).Get("standby"); s != "" {
+		// A standby leader is in recovery and follows its source: a
+		// write on the source's writer reaches it.
+		return pgVerifyStreaming(ctx, x, node, s)
+	}
+	return nil
+}
+
+// patroniConfScript adds a pg_hba line and parameters to the member's
+// patroni.yml and reloads Patroni, which rewrites pg_hba.conf and reloads
+// PostgreSQL. Patroni owns pg_hba.conf and postgresql.conf: an edit made
+// to them directly is lost when it next writes them. It waits until
+// pg_hba.conf has the line. params are "name: value" YAML lines. It runs
+// after pgEnv.
+func patroniConfScript(hba string, params []string) string {
+	var b strings.Builder
+	b.WriteString(`P=/etc/patroni/patroni.yml
+[ -f "$P" ] || { echo "$P is missing"; exit 1; }
+exec 9>/etc/patroni/.dblaunch.lock; flock 9
+changed=0
+t=$(mktemp)
+`)
+	if hba != "" {
+		item := "    - " + yamlQuote(hba)
+		fmt.Fprintf(&b, `if ! grep -qxF -- %[1]s "$P"; then
+  grep -q '^  pg_hba:$' "$P" || { echo "$P has no postgresql.pg_hba list: deploy the cluster again"; exit 1; }
+  printf '%%s\n' %[1]s > "$t"; sed -i "/^  pg_hba:\$/r $t" "$P"; changed=1
+fi
+`, shellQuote(item))
+	}
+	for _, p := range params {
+		name, _, _ := strings.Cut(p, ":")
+		fmt.Fprintf(&b, `if ! grep -q %[1]s "$P"; then
+  printf '%%s\n' %[2]s > "$t"; sed -i "/^  parameters:\$/r $t" "$P"; changed=1
+fi
+`, shellQuote("^    "+name+":"), shellQuote("    "+p))
+	}
+	// Patroni runs as postgres and rereads the file on reload: sed -i
+	// writes a new file, which must stay postgres's.
+	b.WriteString(`rm -f "$t"
+chown postgres: "$P"; chmod 600 "$P"
+if [ $changed = 1 ]; then systemctl reload patroni; fi
+`)
+	if hba != "" {
+		fmt.Fprintf(&b, `for i in $(seq 1 300); do grep -qxF -- %s "$DATA/pg_hba.conf" && break; sleep 0.1; done
+grep -qxF -- %s "$DATA/pg_hba.conf" || { echo "Patroni did not write the line to pg_hba.conf"; exit 1; }
+# Patroni reloads PostgreSQL after writing the file: reload again, so the
+# line is in force when this step ends.
+pg $BIN/psql -X -q -h /var/run/postgresql -c 'SELECT pg_reload_conf()' >/dev/null
+`, shellQuote(hba), shellQuote(hba))
+	}
+	return b.String()
 }
 
 // patroniLeaderOf returns the member that leads the cluster, primary or
