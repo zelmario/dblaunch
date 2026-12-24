@@ -314,9 +314,16 @@ func pgStreaming(ctx context.Context, x *Ctx, replica, src string, c *plan.Compo
 	if atLeast(maj, "10") {
 		noSync = "--no-sync"
 	}
+	// Other steps restart the source (Kerberos, Barman, Coroot), and a
+	// restart ends a base backup in progress with "terminating connection
+	// due to administrator command". The backup starts again from scratch.
 	script := pgEnv(maj) + fmt.Sprintf(`systemctl stop "$SVC" 2>/dev/null || true
-rm -rf "$DATA"/*
-pg $BIN/%s -h %s -U %s -D $DATA -S %s -X stream -R -c fast %s >/dev/null
+for try in 1 2 3 4 5 6; do
+  rm -rf "$DATA"/*
+  err=$(pg $BIN/%s -h %s -U %s -D $DATA -S %s -X stream -R -c fast %s 2>&1 >/dev/null) && break
+  [ $try = 6 ] && { echo "$err" >&2; exit 1; }
+  sleep 5
+done
 systemctl enable --now "$SVC" >/dev/null 2>&1 || { systemctl status "$SVC" --no-pager -l | tail -20; exit 1; }
 for i in $(seq 1 600); do pg $BIN/pg_isready -q -h /var/run/postgresql && break; sleep 0.05; done
 `, pgBasebackup(c), src, user, slot, noSync)
