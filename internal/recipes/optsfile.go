@@ -78,3 +78,58 @@ func mergeMaps(dst, src map[string]any) {
 		dst[k] = v
 	}
 }
+
+// pgOptsPath holds a PostgreSQL node's opts-file snippet. postgresql.conf
+// includes it last, so the snippet wins over dbLaunch's settings.
+const pgOptsPath = "/etc/dblaunch/postgresql-opts.conf"
+
+// pgOptsFileScript writes the opts-file snippet of a PostgreSQL node, or
+// empties it, so a rerun without opts-file drops the old settings.
+func pgOptsFileScript(c *plan.Component) (string, error) {
+	extra, err := readOptsFile(c)
+	if err != nil {
+		return "", err
+	}
+	if extra != "" {
+		extra = "# opts-file " + c.Get("opts-file") + "\n" + extra
+	}
+	return fmt.Sprintf("mkdir -p /etc/dblaunch\nprintf '%%s' %s > %s\nchmod 644 %s\n", shellQuote(extra), pgOptsPath, pgOptsPath), nil
+}
+
+// pgOptsParameters reads an opts-file snippet as PostgreSQL parameters,
+// for Patroni, which writes postgresql.conf itself from patroni.yml.
+func pgOptsParameters(c *plan.Component) (map[string]string, []string, error) {
+	extra, err := readOptsFile(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	params := map[string]string{}
+	var order []string
+	for i, line := range strings.Split(extra, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, val, ok := strings.Cut(line, "=")
+		if !ok {
+			name, val, ok = strings.Cut(line, " ")
+		}
+		name, val = strings.TrimSpace(name), strings.TrimSpace(val)
+		if !ok || name == "" {
+			return nil, nil, fmt.Errorf("%s: opts-file line %d is not name = value: %q", c.Keyword, i+1, line)
+		}
+		if strings.HasPrefix(val, "'") {
+			// 'quoted value' # comment
+			if end := strings.Index(val[1:], "'"); end >= 0 {
+				val = strings.ReplaceAll(val[1:end+1], "''", "'")
+			}
+		} else if k := strings.Index(val, "#"); k >= 0 {
+			val = strings.TrimSpace(val[:k])
+		}
+		if _, seen := params[name]; !seen {
+			order = append(order, name)
+		}
+		params[name] = val
+	}
+	return params, order, nil
+}

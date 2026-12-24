@@ -137,8 +137,20 @@ initial-cluster-token: %[4]s
 `, n.Name, cluster, strings.Join(peers, ","), token)
 }
 
-func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archive string) string {
+func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archive string, logical bool, opts []string) string {
 	pass := pg.Get("password")
+	walLevel := "replica"
+	if logical {
+		walLevel = "logical"
+	}
+	// opts-file settings go to both places: Patroni takes the settings it
+	// keeps equal on every member (max_connections, wal_level...) from
+	// the cluster configuration, and the others from the member's own.
+	var dcsOpts, localOpts string
+	for _, o := range opts {
+		dcsOpts += "        " + o + "\n"
+		localOpts += "    " + o + "\n"
+	}
 	var etcd []string
 	for _, m := range members {
 		etcd = append(etcd, m+":2379")
@@ -163,7 +175,8 @@ func patroniConfig(n *plan.Node, pg, c *plan.Component, members []string, archiv
 		syncParams = "    shared_preload_libraries: pg_tde\n" + syncParams
 		syncBackup += "  bin_name:\n    pg_basebackup: pg_tde_basebackup\n    pg_rewind: pg_tde_rewind\n"
 	}
-	return strings.NewReplacer("DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup).Replace(fmt.Sprintf(`scope: %[1]s
+	return strings.NewReplacer("DBLAUNCH_SYNC_PARAMS", syncParams, "DBLAUNCH_SYNC_BASEBACKUP", syncBackup,
+		"DBLAUNCH_WAL_LEVEL", walLevel, "DBLAUNCH_DCS_OPTS", dcsOpts, "DBLAUNCH_LOCAL_OPTS", localOpts).Replace(fmt.Sprintf(`scope: %[1]s
 name: %[2]s
 restapi:
   listen: 0.0.0.0:8008
@@ -180,7 +193,7 @@ bootstrap:
       use_pg_rewind: true
       use_slots: true
       parameters:
-        wal_level: replica
+        wal_level: DBLAUNCH_WAL_LEVEL
         hot_standby: "on"
         max_wal_senders: 10
         max_replication_slots: 10
@@ -188,7 +201,7 @@ bootstrap:
         archive_mode: "on"
         archive_timeout: 600s
         archive_command: %[5]s
-  initdb:
+DBLAUNCH_DCS_OPTS  initdb:
     - encoding: UTF8
     - data-checksums
     - no-sync
@@ -213,7 +226,7 @@ postgresql:
       password: %[4]s
   parameters:
     unix_socket_directories: /var/run/postgresql
-DBLAUNCH_SYNC_PARAMS  basebackup:
+DBLAUNCH_LOCAL_OPTSDBLAUNCH_SYNC_PARAMS  basebackup:
     - checkpoint: fast
 DBLAUNCH_SYNC_BASEBACKUPwatchdog:
   mode: "off"
@@ -287,10 +300,34 @@ func patroniSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 					return err
 				}
 			}
-			if _, err := x.Exec(ctx, n.Name, patroniStartScript(n, pg, c, members, archive)); err != nil {
+			params, order, err := pgOptsParameters(pg)
+			if err != nil {
 				return err
 			}
-			return patroniWait(ctx, x, n.Name, root, c.Get("standby") != "")
+			var opts []string
+			for _, k := range order {
+				b, _ := json.Marshal(params[k])
+				opts = append(opts, k+": "+string(b))
+			}
+			if _, err := x.Exec(ctx, n.Name, patroniStartScript(n, pg, c, members, archive, pgLogicalWAL(x, n, pg), opts)); err != nil {
+				return err
+			}
+			if err := patroniWait(ctx, x, n.Name, c.Get("standby") != ""); err != nil {
+				return err
+			}
+			if user := pg.Get("user"); root == n.Name && c.Get("standby") == "" && user != "" && user != "postgres" {
+				// user= gets postgres's rights, as on a server without
+				// Patroni; the members get the role by replication.
+				leader, err := patroniLeader(ctx, x, n.Name)
+				if err != nil {
+					return err
+				}
+				_, err = x.Exec(ctx, leader, pgEnv(pgMajor(pg))+psql(fmt.Sprintf(
+					"SELECT 'CREATE ROLE %s LOGIN SUPERUSER REPLICATION' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s)\\gexec\nALTER ROLE %s WITH PASSWORD %s;",
+					strings.ReplaceAll(pgIdent(user), "'", "''"), sqlString(user), pgIdent(user), sqlString(pg.Get("password")))))
+				return err
+			}
+			return nil
 		},
 	})
 	vdeps := []string{start}
@@ -344,7 +381,7 @@ func etcdEndpoints(members []string) string {
 	return strings.Join(e, ",")
 }
 
-func patroniStartScript(n *plan.Node, pg, c *plan.Component, members []string, archive string) string {
+func patroniStartScript(n *plan.Node, pg, c *plan.Component, members []string, archive string, logical bool, opts []string) string {
 	var b strings.Builder
 	b.WriteString(pgEnv(pgMajor(pg)))
 	// A rerun (playbook) must not wipe a member that runs: the script
@@ -383,7 +420,7 @@ echo 'export PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml' > /etc/profile.d/d
 grep -qs PATRONICTL_CONFIG_FILE /root/.bash_profile || echo 'export PATRONICTL_CONFIG_FILE=/etc/patroni/patroni.yml' >> /root/.bash_profile
 systemctl daemon-reload
 systemctl enable --now patroni >/dev/null 2>&1 || { journalctl -u patroni --no-pager | tail -20; exit 1; }
-`, patroniConfig(n, pg, c, members, archive))
+`, patroniConfig(n, pg, c, members, archive, logical, opts))
 	return b.String()
 }
 
@@ -408,8 +445,11 @@ func patroniList(ctx context.Context, x *Ctx, node string) ([]patroniMember, err
 // patroniWait waits until the node's Patroni runs it as the leader, or
 // as a replica that streams. It asks the local REST API, which answers
 // at once; the cluster view in etcd only changes every loop_wait.
-func patroniWait(ctx context.Context, x *Ctx, node, root string, standby bool) error {
-	leader := node == root
+//
+// Any member may lead: after a failover, a rerun (playbook) finds the
+// node the plan started the cluster on running as a replica, and that is
+// a healthy member, not one to wait for.
+func patroniWait(ctx context.Context, x *Ctx, node string, standby bool) error {
 	return waitFor(ctx, 4*time.Minute, 300*time.Millisecond, func(ctx context.Context) (bool, string, error) {
 		out, err := x.Exec(ctx, node, "curl -m 15 -s http://127.0.0.1:8008/patroni || true")
 		if err != nil {
@@ -425,11 +465,11 @@ func patroniWait(ctx context.Context, x *Ctx, node, root string, standby bool) e
 		}
 		switch {
 		case st.State != "running":
-		case leader && !standby && (st.Role == "master" || st.Role == "primary"):
+		case !standby && (st.Role == "master" || st.Role == "primary"):
 			return true, "", nil
-		case leader && standby && st.Role == "standby_leader":
+		case standby && st.Role == "standby_leader":
 			return true, "", nil
-		case !leader && st.Role == "replica" && st.ReplicationState == "streaming":
+		case st.Role == "replica" && st.ReplicationState == "streaming":
 			return true, "", nil
 		}
 		return false, fmt.Sprintf("%s: state %s, role %s, replication %s", node, st.State, st.Role, st.ReplicationState), nil

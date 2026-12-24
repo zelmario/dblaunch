@@ -127,7 +127,7 @@ var (
 		f("group-replication", ""), f("mysql-router", ""), v("sql", ""),
 	)
 	pgBase = opts(
-		v("user", "postgres"), v("password", DefaultPassword), ref("master"),
+		v("user", "postgres"), v("password", DefaultPassword), ref("master"), v("opts-file", ""),
 		v("cluster", DefaultCluster), v("wal", ""), v("logical-db", ""),
 		v("start-db", "1"), f("clustercheck", ""), ref("kerberos-server"), v("sql", ""),
 	)

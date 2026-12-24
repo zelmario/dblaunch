@@ -187,14 +187,21 @@ func checkPGMajors(p *Plan, errs *Errors) {
 	}
 	for _, n := range p.Nodes {
 		pg := pgOf(n)
-		if pg == nil || pg.Get("wal") == "logical" {
+		if pg == nil {
 			continue
 		}
-		src := pg.Get("master")
+		src, patroni := pg.Get("master"), false
 		for _, c := range n.Components {
-			if c.Keyword == "patroni" && c.Get("master") != "" {
-				src = c.Get("master")
+			if c.Keyword == "patroni" {
+				// Patroni members are physical copies, wal=logical or not.
+				patroni = true
+				if c.Get("master") != "" {
+					src = c.Get("master")
+				}
 			}
+		}
+		if pg.Get("wal") == "logical" && !patroni {
+			continue
 		}
 		if src == "" || byName[src] == nil || pgOf(byName[src]) == nil {
 			continue
@@ -203,8 +210,11 @@ func checkPGMajors(p *Plan, errs *Errors) {
 		if have == "" || want == "" || have == "latest" || want == "latest" || have == want {
 			continue
 		}
-		errs.add(CodeUnknownOption, fmt.Sprintf("%s: PostgreSQL %s cannot stream from %s, which runs PostgreSQL %s: a physical replica needs the same major", n.Name, have, src, want),
-			fmt.Sprintf("Give %s PostgreSQL %s, or add wal=logical for logical replication across majors", n.Name, want))
+		hint := fmt.Sprintf("Give %s PostgreSQL %s, or add wal=logical for logical replication across majors", n.Name, want)
+		if patroni {
+			hint = fmt.Sprintf("Give %s PostgreSQL %s: Patroni members are physical copies of the leader", n.Name, want)
+		}
+		errs.add(CodeUnknownOption, fmt.Sprintf("%s: PostgreSQL %s cannot stream from %s, which runs PostgreSQL %s: a physical replica needs the same major", n.Name, have, src, want), hint)
 	}
 }
 
@@ -397,6 +407,16 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 			}
 		}
 	}
+	if v := c.Options["version"]; v != "" {
+		// pg,version=16.4 is pg:16.4 written as an option.
+		if c.Spec != "" && c.Spec != v {
+			errs.add(CodeUnknownVersion, fmt.Sprintf("%s: %s: two versions, %s and version=%s", node, t.Raw, c.Spec, v),
+				"Give the version once: "+t.Keyword+":"+v+" or "+t.Keyword+",version="+v+".")
+		} else {
+			c.Spec = v
+		}
+		delete(c.Options, "version")
+	}
 	for _, name := range []string{"opts-file", "entrypoint"} {
 		// Files read on this machine: resolved now, so the deploy reads
 		// the file plan checked.
@@ -420,6 +440,11 @@ func buildComponent(node string, kw *keywords.Keyword, t dsl.Token, image bool, 
 			def.Name != "version" && def.Kind != keywords.NodeRef {
 			c.Options[def.Name] = def.Default
 		}
+	}
+	if (kw.Name == "postgresql" || kw.Name == "percona-postgresql") &&
+		c.Options["master"] != "" && c.Options["logical-db"] != "" && c.Options["wal"] == "" {
+		// logical-db names what to subscribe to: a logical replica.
+		c.Options["wal"] = "logical"
 	}
 	return c
 }

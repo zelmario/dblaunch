@@ -260,6 +260,7 @@ Output omitted
 - Versions come from the version catalogue, read from the vendor repositories. Each binary carries the catalogue of its build day. `dblaunch update` downloads the newest one, and the newest dblaunch release when there is one.
 - A version is resolved for the node's OS and CPU. When a release does not exist there, the deploy stops before creating anything, with exit code 7 and the platforms that do have it.
 - PMM client versions carry the package release: `pmm-client:3.7.0-7`.
+- `version=` is the same as the version after the colon: `pg,version=16.4` is `pg:16.4`. Giving both with different values is an error.
 - PostgreSQL tools are pinned the same way: `patroni:4.0.6`, `pgbackrest:2.55.0`, `barman:3.13.0`, and `pgbouncer:1.26.2,node1` (the version comes before the node list). Percona's apt repositories keep only recent builds, so an old version may exist on EL and not on Ubuntu: `dblaunch versions patroni --all` shows where. `verify` checks that the package installed is the build asked for. repmgr takes no version: its package is built for each PostgreSQL major.
 - A physical replica (`master=`, or Patroni) needs the same PostgreSQL major as its source. `plan` rejects `pg:17 node1 pg:16,master=node0`; add `wal=logical` for logical replication across majors.
 
@@ -308,12 +309,13 @@ These are the options you will use most. `dblaunch deploy help <keyword>` lists 
 
 | Option | Meaning |
 |---|---|
-| `master=nodeN` | Streaming replica of nodeN |
-| `wal=logical` | `wal_level=logical` on the source |
-| `logical-db=db` | Logical replication of database db from `master=` |
+| `master=nodeN` | Streaming replica of nodeN. nodeN may be a replica itself (cascading) |
+| `wal=logical` | `wal_level=logical`. With `master=`, a logical replica (subscriber) of nodeN, which may run another major |
+| `logical-db=db` | Database to replicate logically (default `sbtest`). With `master=`, it makes the node a logical replica |
+| `opts-file=` | Add a `postgresql.conf` file (`name = value` lines); it wins over dbLaunch's settings. With Patroni, its lines go to `patroni.yml` |
 | `clustercheck` | Health check on 9200, for `haproxy-pg` |
 | `tde`, `tde=vault`, `tde-wal` | pg_tde with a key file or Vault, and WAL encryption (ppg 17+) |
-| `user=`, `password=` | The database user (default `postgres` / `secret`) |
+| `user=`, `password=` | The database user (default `postgres` / `secret`), a superuser; with Patroni too |
 | `sql=URL`, `start-db=0`, `kerberos-server=nodeN` | As for MySQL |
 
 ### MongoDB family (`psmdb`, `mongodb`)
@@ -441,8 +443,14 @@ dblaunch deploy ps:8.0 node1 alisql,duckdb,master=node0
 ```
 dblaunch deploy pg:18 node1 pg:18,master=node0 node2 pg:18,master=node0
 
-# Logical replication of the postgres database
-dblaunch deploy pg:17,wal=logical node1 pg:17,master=node0,logical-db=postgres
+# Cascading replica: node2 copies node1, which copies node0
+dblaunch deploy pg:17 node1 pg:17,master=node0 node2 pg:17,master=node1
+
+# Logical replication of the postgres database, from PostgreSQL 16 to 17
+dblaunch deploy pg:16,wal=logical node1 pg:17,master=node0,wal=logical,logical-db=postgres
+
+# Your own postgresql.conf settings
+dblaunch deploy pg:17,opts-file=./tuning.conf
 
 # Percona Distribution for PostgreSQL with pg_tde
 dblaunch deploy ppg:17,tde node1 ppg:17,tde,master=node0

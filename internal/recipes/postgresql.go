@@ -88,7 +88,11 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 		g.Add(engine.Step{
 			ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 			Run: func(ctx context.Context) error {
-				_, err := x.Exec(ctx, n.Name, pgConfigureScript(c, user, pass, false, pgLogicalWAL(x, n, c)))
+				opts, err := pgOptsFileScript(c)
+				if err != nil {
+					return err
+				}
+				_, err = x.Exec(ctx, n.Name, opts+pgConfigureScript(c, user, pass, false, pgLogicalWAL(x, n, c)))
 				return err
 			},
 		})
@@ -118,7 +122,11 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 3 * time.Minute,
 		Run: func(ctx context.Context) error {
-			script := pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c))
+			opts, err := pgOptsFileScript(c)
+			if err != nil {
+				return err
+			}
+			script := opts + pgConfigureScript(c, user, pass, startNow, pgLogicalWAL(x, n, c))
 			preload := pgTDEConf(c)
 			if hasKeyword(n, "repmgr") {
 				// repmgrd needs its library loaded, and pg_rewind hints.
@@ -135,7 +143,7 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 				script = strings.Replace(script, "listen_addresses = '*'\n",
 					"listen_addresses = '*'\narchive_mode = on\narchive_command = 'pgbackrest --stanza=db archive-push %p'\narchive_timeout = 60\n", 1)
 			}
-			_, err := x.Exec(ctx, n.Name, script)
+			_, err = x.Exec(ctx, n.Name, script)
 			return err
 		},
 	})
@@ -161,6 +169,10 @@ func pgSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	repDeps := []string{configure, StepID(src, srcComp.Keyword, "configure")}
 	if pgTDE(srcComp) != "" && srcComp.Get("master") == "" {
 		repDeps = append(repDeps, StepID(src, srcComp.Keyword, "tde"))
+	}
+	if srcComp.Get("master") != "" && !hasKeyword(x.Node(src), "patroni") && srcComp.Get("start-db") != "0" {
+		// A cascading replica copies its source once that one has a copy.
+		repDeps = append(repDeps, StepID(src, srcComp.Keyword, "replicate"))
 	}
 	if logical && pgTDE(c) != "" {
 		repDeps = append(repDeps, StepID(n.Name, c.Keyword, "tde"))
@@ -236,6 +248,9 @@ DBLAUNCH_CONF
 	if logicalWAL {
 		b.WriteString("echo \"wal_level = logical\" >> \"$CONF/postgresql.conf\"\n")
 	}
+	// Last, so opts-file wins. The file lives outside the data directory:
+	// on EL a replica's postgresql.conf is the copy of its source's.
+	b.WriteString("echo \"include_if_exists = '" + pgOptsPath + "'\" >> \"$CONF/postgresql.conf\"\n")
 	b.WriteString(`sed -i 's/^\(host.*ident\)/#\1/' "$CONF/pg_hba.conf"
 cat >> "$CONF/pg_hba.conf" <<'DBLAUNCH_HBA'
 # dblaunch
@@ -346,7 +361,10 @@ func pgBasebackup(c *plan.Component) string {
 func pgVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
 	maj := pgMajor(pgComponent(x.Node(src)))
 	tbl := "dblaunch_verify_" + replica
-	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql("CREATE TABLE IF NOT EXISTS "+tbl+" (id int); INSERT INTO "+tbl+" VALUES (1);")); err != nil {
+	// A cascading replica's source is read-only: the write goes to the
+	// primary at the top of the chain and passes through the source.
+	top := pgChainTop(x, src)
+	if _, err := x.Exec(ctx, top, pgEnv(maj)+psql("CREATE TABLE IF NOT EXISTS "+tbl+" (id int); INSERT INTO "+tbl+" VALUES (1);")); err != nil {
 		return err
 	}
 	err := waitFor(ctx, 30*time.Second, 100*time.Millisecond, func(ctx context.Context) (bool, string, error) {
@@ -357,7 +375,7 @@ func pgVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
 		}
 		return strings.TrimSpace(out) == "true true", "replica: " + strings.TrimSpace(out), nil
 	})
-	if _, derr := x.Exec(ctx, src, pgEnv(maj)+psql("DROP TABLE IF EXISTS "+tbl+";")); err == nil {
+	if _, derr := x.Exec(ctx, top, pgEnv(maj)+psql("DROP TABLE IF EXISTS "+tbl+";")); err == nil {
 		err = derr
 	}
 	if err != nil {
@@ -371,6 +389,21 @@ func pgVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
 		return fmt.Errorf("%s lists no streaming replica", src)
 	}
 	return nil
+}
+
+// pgChainTop follows physical replicas up to the server that takes
+// writes: node1 for node3 in node2 master=node1, node3 master=node2.
+func pgChainTop(x *Ctx, node string) string {
+	seen := map[string]bool{}
+	for !seen[node] {
+		seen[node] = true
+		c := pgComponent(x.Node(node))
+		if c == nil || c.Get("master") == "" || c.Get("wal") == "logical" || hasKeyword(x.Node(node), "patroni") {
+			return node
+		}
+		node = c.Get("master")
+	}
+	return node
 }
 
 // pgLogical subscribes the node to a publication of every table of one
@@ -388,9 +421,15 @@ func pgLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.Compone
 END $$;
 SELECT 'CREATE DATABASE %s OWNER sbtest' WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '%s')\gexec
 `, sqlString(pass), db, db)
-	pub := fmt.Sprintf(`SELECT 'CREATE PUBLICATION %[1]s_publication FOR ALL TABLES' WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = '%[1]s_publication')\gexec
+	// verify writes to dblaunch_logical on the source and reads it here:
+	// it exists before the schema is copied.
+	pub := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS dblaunch_logical (id bigint PRIMARY KEY);
+SELECT 'CREATE PUBLICATION %[1]s_publication FOR ALL TABLES' WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = '%[1]s_publication')\gexec
 `, db)
-	if _, err := x.Exec(ctx, src, pgEnv(maj)+psql(setup)+pgEnv(maj)+psqlDB(db, pub)); err != nil {
+	// The source may run another major (logical replication from 16 to
+	// 17): its own binaries run there.
+	srcEnv := pgEnv(pgMajor(pgComponent(x.Node(src))))
+	if _, err := x.Exec(ctx, src, srcEnv+psql(setup)+psqlDB(db, pub)); err != nil {
 		return err
 	}
 	sub := fmt.Sprintf(`SELECT 'CREATE SUBSCRIPTION %[1]s_%[2]s_subscription CONNECTION ''host=%[3]s port=5432 user=postgres dbname=%[1]s'' PUBLICATION %[1]s_publication' WHERE NOT EXISTS (SELECT 1 FROM pg_subscription WHERE subname = '%[1]s_%[2]s_subscription')\gexec
@@ -407,8 +446,8 @@ func psqlDB(db, sql string) string {
 	return "pg $BIN/psql -X -q -t -A -v ON_ERROR_STOP=1 -h /var/run/postgresql " + db + " <<'DBLAUNCH_SQL'\n" + sql + "\nDBLAUNCH_SQL\n"
 }
 
-// pgVerifyLogical proves the subscription: a row inserted on the source
-// appears on the subscriber.
+// pgVerifyLogical proves the subscription: a worker runs, and a row
+// inserted on the source appears on the subscriber.
 func pgVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.Component) error {
 	maj := pgMajor(c)
 	db := c.Get("logical-db")
@@ -422,7 +461,22 @@ func pgVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.C
 	if strings.TrimSpace(out) == "0" {
 		return fmt.Errorf("%s: no subscription worker is running", replica)
 	}
-	return nil
+	srcEnv := pgEnv(pgMajor(pgComponent(x.Node(src))))
+	id := fmt.Sprint(time.Now().UnixNano())
+	if _, err := x.Exec(ctx, src, srcEnv+psqlDB(db, "INSERT INTO dblaunch_logical VALUES ("+id+");")); err != nil {
+		return err
+	}
+	err = waitFor(ctx, 30*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+		out, err := x.Exec(ctx, replica, pgEnv(maj)+psqlDB(db, "SELECT count(*) FROM dblaunch_logical WHERE id = "+id+";"))
+		if err != nil {
+			return false, "", err
+		}
+		return strings.TrimSpace(out) == "1", "a row inserted on " + src + " has not reached " + replica, nil
+	})
+	if _, derr := x.Exec(ctx, src, srcEnv+psqlDB(db, "DELETE FROM dblaunch_logical WHERE id = "+id+";")); err == nil {
+		err = derr
+	}
+	return err
 }
 
 func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
@@ -439,6 +493,11 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 	if c.Get("kerberos-server") != "" {
 		checks = append(checks, kerberosPGCheck(x, n, c))
 	}
+	if c.Get("opts-file") != "" {
+		checks = append(checks, Check{Name: "the server runs with the opts-file settings", Run: func(ctx context.Context) error {
+			return pgVerifyOpts(ctx, x, n.Name, c)
+		}})
+	}
 	if pgTDE(c) != "" {
 		primary := c.Get("master") == "" || c.Get("wal") == "logical"
 		checks = append(checks, Check{Name: "a tde_heap table is encrypted with pg_tde", Run: func(ctx context.Context) error {
@@ -450,11 +509,36 @@ func pgChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		return checks
 	}
 	if c.Get("wal") == "logical" {
-		return append(checks, Check{Name: "subscribed to " + src, Run: func(ctx context.Context) error {
+		return append(checks, Check{Name: "subscribed to " + src + " and a row reaches it", Run: func(ctx context.Context) error {
 			return pgVerifyLogical(ctx, x, n.Name, src, c)
 		}})
 	}
 	return append(checks, Check{Name: "streams from " + src + " and a write reaches it", Run: func(ctx context.Context) error {
 		return pgVerifyStreaming(ctx, x, n.Name, src)
 	}})
+}
+
+// pgVerifyOpts proves each opts-file setting is what the server read and
+// applied: the server's own view of its configuration files, where
+// Patroni writes the same values into postgresql.conf.
+func pgVerifyOpts(ctx context.Context, x *Ctx, node string, c *plan.Component) error {
+	params, order, err := pgOptsParameters(c)
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, k := range order {
+		out, err := x.Exec(ctx, node, pgEnv(pgMajor(c))+psql(fmt.Sprintf(
+			"SELECT count(*) FROM pg_file_settings WHERE lower(name) = lower(%s) AND setting = %s AND applied AND error IS NULL;", sqlString(k), sqlString(params[k]))))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) == "0" {
+			bad = append(bad, k+" = "+params[k])
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("not applied: %s", strings.Join(bad, ", "))
+	}
+	return nil
 }

@@ -37,6 +37,13 @@ func TestBuildExitCodes(t *testing.T) {
 		{"pg:17 node1 pg:16,master=node0", true, CodeUnknownOption, "needs the same major"},
 		{"pg:17 repmgr:5.5", false, CodeUnknownVersion, "repmgr takes no version"},
 		{"pg:17 node1 pgbouncer:1.26.2,node0", false, CodeOK, ""},
+		// Reported on 0.3.8: version= was listed but never read.
+		{"pg,version=16.4", false, CodeOK, ""},
+		{"pg:17,version=16", false, CodeUnknownVersion, "two versions"},
+		// Patroni members are physical copies: wal=logical does not change that.
+		{"ppg:17 patroni node1 ppg:16,wal=logical patroni:master=node0", false, CodeUnknownOption, "needs the same major"},
+		{"pg:17 node1 pg:17,master=node0 node2 pg:17,master=node1", false, CodeOK, ""},
+		{"pg:16,wal=logical node1 pg:17,master=node0,logical-db=postgres", false, CodeOK, ""},
 	}
 	for _, c := range cases {
 		_, errs := Build(strings.Fields(c.args), Options{Fast: c.fast})
@@ -131,5 +138,39 @@ func TestPgbouncerVersion(t *testing.T) {
 	c := p.Nodes[1].Components[0]
 	if c.Spec != "1.26.2" || len(c.Nodes) != 1 || c.Nodes[0] != "node0" {
 		t.Errorf("spec %q nodes %v", c.Spec, c.Nodes)
+	}
+}
+
+// pg,version=16.4 installs 16.4: a tester got 18.7 on 0.3.8.
+func TestVersionOption(t *testing.T) {
+	p, errs := Build(strings.Fields("pg,version=16.4"), Options{})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	c := p.Nodes[0].Components[0]
+	if c.Spec != "16.4" {
+		t.Fatalf("spec %q, want 16.4", c.Spec)
+	}
+	if c.Release != nil && !strings.HasPrefix(c.Release.Version, "16.4") {
+		t.Errorf("resolved %s, want 16.4", c.Release.Version)
+	}
+	if _, set := c.Options["version"]; set {
+		t.Error("version= left in the options")
+	}
+}
+
+// logical-db= on a replica makes it a logical replica: the example in
+// instructions.md gave a streaming replica on 0.3.8.
+func TestLogicalDBImpliesLogical(t *testing.T) {
+	p, errs := Build(strings.Fields("pg:17,wal=logical node1 pg:17,master=node0,logical-db=postgres"), Options{})
+	if !errs.Empty() {
+		t.Fatal(errs)
+	}
+	if w := p.Nodes[1].Components[0].Get("wal"); w != "logical" {
+		t.Errorf("node1 wal=%q, want logical", w)
+	}
+	p, _ = Build(strings.Fields("pg:17,logical-db=postgres"), Options{})
+	if w := p.Nodes[0].Components[0].Get("wal"); w != "" {
+		t.Errorf("a source with logical-db got wal=%q", w)
 	}
 }

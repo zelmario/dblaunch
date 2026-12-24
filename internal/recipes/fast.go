@@ -348,6 +348,12 @@ func pgFastRun(x *Ctx, n *plan.Node, c *plan.Component) (env, args, cmd []string
 	if pgLogicalWALFast(x, n, c) {
 		conf = append(conf, "-c", "wal_level=logical")
 	}
+	// opts-file settings as server options: plan checked the file.
+	if params, order, err := pgOptsParameters(c); err == nil {
+		for _, k := range order {
+			conf = append(conf, "-c", k+"="+params[k])
+		}
+	}
 	if src == "" || c.Get("wal") == "logical" {
 		return env, nil, append([]string{"postgres"}, conf...)
 	}
@@ -364,7 +370,7 @@ for e in /usr/local/bin/docker-entrypoint.sh /docker-entrypoint.sh /entrypoint.s
   [ -x "$e" ] && exec "$e" postgres %[3]s
 done
 exec postgres %[3]s
-`, src, n.Name, strings.Join(conf, " "))
+`, src, n.Name, shellJoin(conf))
 	return env, []string{"--entrypoint", "/bin/sh"}, []string{"-c", script}
 }
 
@@ -395,6 +401,9 @@ func pgFastSteps(g *engine.Graph, x *Ctx, n *plan.Node, c *plan.Component) {
 	g.Add(engine.Step{
 		ID: configure, Node: n.Name, Deps: []string{BootStep(n.Name)}, Timeout: 5 * time.Minute,
 		Run: func(ctx context.Context) error {
+			if _, _, err := pgOptsParameters(c); err != nil {
+				return err
+			}
 			script := pgFastEnv + `for i in $(seq 1 3000); do
   pg_isready -q -h 127.0.0.1 && psql -h 127.0.0.1 -X -tAc 'SELECT 1' >/dev/null 2>&1 && break
   sleep 0.1
@@ -406,12 +415,11 @@ grep -q '^# dblaunch' "$hba" || {
   psql -X -qtAc 'SELECT pg_reload_conf()' >/dev/null
 }
 `
-			if src == "" || logical {
-				// Slots for the streaming replicas of this node.
-				for _, o := range x.Plan.Nodes {
-					if oc := pgComponent(o); oc != nil && oc.Get("master") == n.Name && oc.Get("wal") != "logical" {
-						script += fmt.Sprintf("psql -X -qtAc \"SELECT 1 FROM pg_create_physical_replication_slot('slot_%[1]s') WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'slot_%[1]s')\" >/dev/null\n", o.Name)
-					}
+			// Slots for the streaming replicas of this node, a replica
+			// itself included: a cascading replica copies from it.
+			for _, o := range x.Plan.Nodes {
+				if oc := pgComponent(o); oc != nil && oc.Get("master") == n.Name && oc.Get("wal") != "logical" {
+					script += fmt.Sprintf("psql -X -qtAc \"SELECT 1 FROM pg_create_physical_replication_slot('slot_%[1]s') WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = 'slot_%[1]s')\" >/dev/null\n", o.Name)
 				}
 			}
 			_, err := x.Exec(ctx, n.Name, script)
@@ -430,7 +438,7 @@ grep -q '^# dblaunch' "$hba" || {
 			Run:  func(ctx context.Context) error { return pgFastLogical(ctx, x, n.Name, src, c) },
 		})
 		g.Add(engine.Step{ID: verify, Node: n.Name, Timeout: time.Minute, Deps: []string{replicate},
-			Run: func(ctx context.Context) error { return pgFastVerifyLogical(ctx, x, n.Name, c) }})
+			Run: func(ctx context.Context) error { return pgFastVerifyLogical(ctx, x, n.Name, src, c) }})
 		return
 	}
 	g.Add(engine.Step{ID: verify, Node: n.Name, Timeout: time.Minute, Deps: []string{configure},
@@ -449,6 +457,7 @@ SELECT 'CREATE DATABASE %[2]s OWNER sbtest' WHERE NOT EXISTS (SELECT 1 FROM pg_d
 DBLAUNCH_SQL
 `, sqlString(pass), db)
 	pub := fmt.Sprintf(`psql -X -q -v ON_ERROR_STOP=1 -d %[1]s <<'DBLAUNCH_SQL'
+CREATE TABLE IF NOT EXISTS dblaunch_logical (id bigint PRIMARY KEY);
 SELECT 'CREATE PUBLICATION %[1]s_publication FOR ALL TABLES' WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = '%[1]s_publication')\gexec
 DBLAUNCH_SQL
 `, db)
@@ -464,22 +473,33 @@ DBLAUNCH_SQL
 	return err
 }
 
-func pgFastVerifyLogical(ctx context.Context, x *Ctx, replica string, c *plan.Component) error {
+func pgFastVerifyLogical(ctx context.Context, x *Ctx, replica, src string, c *plan.Component) error {
 	db := c.Get("logical-db")
 	if db == "" {
 		db = "sbtest"
 	}
-	return waitFor(ctx, 30*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
-		out, err := x.Exec(ctx, replica, pgFastEnv+"psql -X -tA -d "+db+" -c 'SELECT count(*) FROM pg_stat_subscription WHERE pid IS NOT NULL'")
+	// A row inserted on the source must reach the subscriber.
+	id := fmt.Sprint(time.Now().UnixNano())
+	if _, err := x.Exec(ctx, src, pgFastEnv+"psql -X -q -d "+db+" -c 'INSERT INTO dblaunch_logical VALUES ("+id+")'"); err != nil {
+		return err
+	}
+	err := waitFor(ctx, 30*time.Second, 200*time.Millisecond, func(ctx context.Context) (bool, string, error) {
+		out, err := x.Exec(ctx, replica, pgFastEnv+"psql -X -tA -d "+db+" -c 'SELECT count(*) FROM dblaunch_logical WHERE id = "+id+"'")
 		if err != nil {
 			return false, "", err
 		}
-		return strings.TrimSpace(out) != "0", "no subscription worker yet", nil
+		return strings.TrimSpace(out) == "1", "a row inserted on " + src + " has not reached " + replica, nil
 	})
+	if _, derr := x.Exec(ctx, src, pgFastEnv+"psql -X -q -d "+db+" -c 'DELETE FROM dblaunch_logical WHERE id = "+id+"'"); err == nil {
+		err = derr
+	}
+	return err
 }
 
 func pgFastVerifyStreaming(ctx context.Context, x *Ctx, replica, src string) error {
 	tbl := "dblaunch_verify_" + replica
+	// A cascading replica's source is read-only: write on the primary.
+	src = pgChainTop(x, src)
 	if _, err := x.Exec(ctx, src, pgFastEnv+"psql -X -q -c 'CREATE TABLE IF NOT EXISTS "+tbl+" (id int)'"); err != nil {
 		return err
 	}
@@ -506,8 +526,8 @@ func pgFastChecks(x *Ctx, n *plan.Node, c *plan.Component) []Check {
 		return checks
 	}
 	if c.Get("wal") == "logical" {
-		return append(checks, Check{Name: "subscribed to " + src, Run: func(ctx context.Context) error {
-			return pgFastVerifyLogical(ctx, x, n.Name, c)
+		return append(checks, Check{Name: "subscribed to " + src + " and a row reaches it", Run: func(ctx context.Context) error {
+			return pgFastVerifyLogical(ctx, x, n.Name, src, c)
 		}})
 	}
 	return append(checks, Check{Name: "streams from " + src + " and a write reaches it", Run: func(ctx context.Context) error {
@@ -600,4 +620,12 @@ catch (e) { if (e.code !== 51003) throw e; }`)
 			return err
 		},
 	})
+}
+
+func shellJoin(args []string) string {
+	q := make([]string, len(args))
+	for i, a := range args {
+		q[i] = shellQuote(a)
+	}
+	return strings.Join(q, " ")
 }

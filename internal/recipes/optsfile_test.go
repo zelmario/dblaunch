@@ -59,3 +59,45 @@ func TestPgTDESetupRestart(t *testing.T) {
 		t.Errorf("the restart runs inside the SQL:\n%s", s)
 	}
 }
+
+func TestPgOptsParameters(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "pg.conf")
+	conf := "# tuning\nmax_connections = 333\nwork_mem='64MB' # per sort\nlog_line_prefix = '%m [%p] '\nshared_buffers 256MB\nmax_connections = 444\n"
+	if err := os.WriteFile(f, []byte(conf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := &plan.Component{Keyword: "postgresql", Options: map[string]string{"opts-file": f}}
+	params, order, err := pgOptsParameters(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"max_connections": "444", "work_mem": "64MB", "log_line_prefix": "%m [%p] ", "shared_buffers": "256MB"}
+	for k, v := range want {
+		if params[k] != v {
+			t.Errorf("%s = %q, want %q", k, params[k], v)
+		}
+	}
+	if strings.Join(order, ",") != "max_connections,work_mem,log_line_prefix,shared_buffers" {
+		t.Errorf("order %v", order)
+	}
+	script, err := pgOptsFileScript(c)
+	if err != nil || !strings.Contains(script, "max_connections = 444") || !strings.Contains(script, pgOptsPath) {
+		t.Errorf("script %q, %v", script, err)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.conf")
+	os.WriteFile(bad, []byte("justaword\n"), 0o644)
+	if _, _, err := pgOptsParameters(&plan.Component{Keyword: "postgresql", Options: map[string]string{"opts-file": bad}}); err == nil {
+		t.Error("a line without a value was accepted")
+	}
+}
+
+// Every PostgreSQL configure script includes the opts-file last, so a
+// replica on EL, whose postgresql.conf is its source's, still reads its own.
+func TestPgConfIncludesOptsFile(t *testing.T) {
+	c := &plan.Component{Keyword: "postgresql", Spec: "17", Options: map[string]string{}}
+	s := pgConfigureScript(c, "postgres", "secret", true, true)
+	i, j := strings.Index(s, "wal_level = logical"), strings.Index(s, "include_if_exists = '"+pgOptsPath+"'")
+	if i < 0 || j < i {
+		t.Errorf("include not after dbLaunch's settings:\n%s", s)
+	}
+}
