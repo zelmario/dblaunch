@@ -239,12 +239,49 @@ func pgdgRPM(g *generator, t target) ([]catalog.Repo, error) {
 			catalog.Repo{
 				Kind:    "rpm",
 				Name:    name + "-archive",
-				BaseURL: fmt.Sprintf("https://yum-archive.postgresql.org/%s/redhat/rhel-%s-%s/", m, o.Major, t.Arch),
+				BaseURL: pgdgArchive + m + "/redhat/" + g.pgdgArchiveDir(m, o.Major, t.Arch) + "/",
 				GPGKey:  key,
 				Module:  el8Module(t, "postgresql"),
 			})
 	}
 	return out, nil
+}
+
+// pgdgArchive is where PGDG keeps the majors past end of life.
+var pgdgArchive = "https://yum-archive.postgresql.org/"
+
+var rhelDir = regexp.MustCompile(`^rhel-(\d+)(?:\.(\d+))?-(\w+)$`)
+
+// pgdgArchiveDir names the archive directory of a major for an EL release.
+// It is rhel-8-x86_64, but PostgreSQL 14, archived in December 2026, came
+// with rhel-8.10-x86_64 and rhel-9.9-x86_64 only: then the newest minor
+// release is taken.
+func (g *generator) pgdgArchiveDir(major, el, arch string) string {
+	want := "rhel-" + el + "-" + arch
+	if g == nil {
+		return want
+	}
+	dirs, err := g.listing(pgdgArchive+major+"/redhat/", hrefAnyDir)
+	if err != nil {
+		return want
+	}
+	best, bestMinor := "", -1
+	for _, d := range dirs {
+		if d == want {
+			return want
+		}
+		m := rhelDir.FindStringSubmatch(d)
+		if m == nil || m[1] != el || m[3] != arch || m[2] == "" {
+			continue
+		}
+		if n := atoiSafe(m[2]); n > bestMinor {
+			best, bestMinor = d, n
+		}
+	}
+	if best == "" {
+		return want
+	}
+	return best
 }
 
 // pgdgCommonRPM returns PGDG's repository of tools shared by every major

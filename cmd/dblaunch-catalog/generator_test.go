@@ -556,3 +556,35 @@ func TestParseAlisqlReleases(t *testing.T) {
 		t.Error("a release source applies to every OS but sles15")
 	}
 }
+
+// The nightly catalogue of 2026-12-28 lost PostgreSQL 14 on EL: its
+// archive has rhel-8.10-x86_64 and rhel-9.9-x86_64, no rhel-8-x86_64.
+func TestPgdgArchiveDir(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/14/redhat/":
+			w.Write([]byte(`<a href="rhel-8.9-x86_64/">x</a> <a href="rhel-8.10-x86_64/">x</a> <a href="rhel-9.9-x86_64/">x</a> <a href="rhel-9.10-aarch64/">x</a>`))
+		case "/13/redhat/":
+			w.Write([]byte(`<a href="rhel-8-x86_64/">x</a> <a href="rhel-8.10-x86_64/">x</a>`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := pgdgArchive
+	pgdgArchive = srv.URL + "/"
+	defer func() { pgdgArchive = old }()
+	g := newGenerator(newFetcher("", 0, 2), nil, false)
+	for _, tt := range []struct{ major, el, arch, want string }{
+		{"14", "8", "x86_64", "rhel-8.10-x86_64"},
+		{"14", "9", "x86_64", "rhel-9.9-x86_64"},
+		{"14", "9", "aarch64", "rhel-9.10-aarch64"},
+		{"14", "10", "x86_64", "rhel-10-x86_64"},
+		{"13", "8", "x86_64", "rhel-8-x86_64"},
+		{"12", "8", "x86_64", "rhel-8-x86_64"}, // no listing
+	} {
+		if got := g.pgdgArchiveDir(tt.major, tt.el, tt.arch); got != tt.want {
+			t.Errorf("pgdgArchiveDir(%s, el%s, %s) = %s, want %s", tt.major, tt.el, tt.arch, got, tt.want)
+		}
+	}
+}
