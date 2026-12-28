@@ -109,6 +109,12 @@ func Build(p *plan.Plan, o Options) (*engine.Graph, error) {
 			}
 			continue
 		}
+		if n.Provider == plan.ProviderWindows {
+			if err := addWindowsNode(g, x, n, o); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if n.Provider != plan.ProviderOS {
 			return nil, fmt.Errorf("%s: %s nodes are not supported by this build yet", n.Name, n.Provider)
 		}

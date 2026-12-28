@@ -11,6 +11,7 @@ import (
 	"github.com/zelmario/dblaunch/internal/node"
 	"github.com/zelmario/dblaunch/internal/plan"
 	"github.com/zelmario/dblaunch/internal/recipes"
+	"github.com/zelmario/dblaunch/internal/windows"
 )
 
 // CheckResult is the outcome of one verify check.
@@ -62,6 +63,23 @@ func Verify(ctx context.Context, p *plan.Plan, s docker.Scope) []CheckResult {
 			if n.Provider == plan.ProviderK8s {
 				for _, ck := range k8sChecks(s, n) {
 					run(n.Name, ck.comp, ck.name, ck.run, ck.timeout)
+				}
+				return
+			}
+			if n.Provider == plan.ProviderWindows {
+				ok := run(n.Name, "", "Windows answers over SSH", func(ctx context.Context) error {
+					_, err := windows.PS(ctx, s.Container(n.Name), "'ok'")
+					return err
+				})
+				if !ok {
+					return
+				}
+				for _, c := range n.Components {
+					if r, ok := recipes.LookupWindows(c.Keyword); ok && r.Checks != nil {
+						for _, ch := range r.Checks(x, n, c) {
+							run(n.Name, c.Keyword, ch.Name, ch.Run, ch.Timeout)
+						}
+					}
 				}
 				return
 			}

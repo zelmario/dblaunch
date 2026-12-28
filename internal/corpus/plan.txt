@@ -39,3 +39,7 @@
 8 | expose needs a port  | ps:8.4,expose
 8 | PBM needs pbm-agent next to every mongod | minio:docker-image node1 psmdb:8.0,replica-set=rs0 node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
 0 | pmm-client           | ps:8.4 pmm-client
+0 | windows win2022      | os:win2022 pg:17 node1 os:win2022 pg:17,master=node0
+8 | not supported on Windows yet | os:win2022 pg:17,wal=logical
+8 | on Windows is not supported yet | os:win2022 ps:8.4
+8 | needs the same OS    | os:win2022 pg:17 node1 pg:17,master=node0

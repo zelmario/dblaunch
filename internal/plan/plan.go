@@ -148,6 +148,7 @@ func Build(args []string, o Options) (*Plan, *Errors) {
 	checkGTIDModes(p, errs)
 	checkPBMEveryMember(p, errs)
 	pmmClientMajor(p, errs)
+	checkWindows(p, o, errs)
 	if errs.Empty() && o.Catalog != nil {
 		resolveVersions(p, o, errs)
 	}
@@ -506,6 +507,11 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 		// pgbouncer...) is a full OS node, as without --fast.
 		o.Fast = false
 	}
+	win := windowsNode(dn)
+	if win != "" {
+		// Windows nodes install from their own disks: no images.
+		o.Fast = false
+	}
 	n := &Node{Name: dn.Name, Index: dn.Index, OS: keywords.DefaultOS, Provider: ProviderOS}
 	image, osNode, k8s := false, false, false
 	var osTyped string
@@ -532,9 +538,12 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 			case "os":
 				osTyped = t.Rest
 				canon, ok := supportedOS[strings.ToLower(t.Rest)]
+				if win != "" {
+					canon, ok = win, true
+				}
 				if !ok {
 					errs.add(CodeUnknownVersion, n.Name+": unknown OS \""+t.Rest+"\"",
-						"Supported: "+strings.Join(OSNames(), ", "))
+						"Supported: "+strings.Join(append(OSNames(), "win2022"), ", "))
 					continue
 				}
 				n.OS = canon
@@ -608,6 +617,10 @@ func buildNode(dn dsl.Node, o Options, defined map[int]bool, errs *Errors) *Node
 			errs.add(CodeUnknownOption, n.Name+": Kubernetes keywords cannot share a node with other keywords",
 				"Put k3d and operators on their own node.")
 		}
+	case win != "" && image:
+		errs.add(CodeImageMixed, n.Name+": docker-image does not apply to a Windows node", "Drop docker-image (and --fast) from "+n.Name+".")
+	case win != "":
+		n.Provider = ProviderWindows
 	case image:
 		n.Provider, n.OS = ProviderImage, ""
 		if osNode && !o.Fast {
@@ -920,7 +933,7 @@ var pinnedTools = map[string]bool{"patroni": true, "pgbackrest": true, "pgbounce
 
 func resolveVersions(p *Plan, o Options, errs *Errors) {
 	for _, n := range p.Nodes {
-		if n.Provider != ProviderOS {
+		if n.Provider != ProviderOS && n.Provider != ProviderWindows {
 			continue
 		}
 		// XtraBackup last: unpinned, it follows the server of its node.
@@ -949,7 +962,14 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 				// summary then shows the build that is installed.
 				spec = xtrabackupSeries(n)
 			}
-			r, err := o.Catalog.Resolve(c.Keyword, spec, n.OS, o.Arch)
+			osName := n.OS
+			if n.Provider == ProviderWindows {
+				// The Linux packages give the versions that exist; the EDB
+				// installer of the same version is checked before the
+				// deploy.
+				osName = keywords.DefaultOS
+			}
+			r, err := o.Catalog.Resolve(c.Keyword, spec, osName, o.Arch)
 			if errors.Is(err, catalog.ErrUnknownProduct) {
 				if spec != "" && pinnedTools[c.Keyword] {
 					// An older catalogue: installing the newest build
@@ -963,6 +983,14 @@ func resolveVersions(p *Plan, o Options, errs *Errors) {
 			if err != nil {
 				errs.add(CodeUnknownVersion, n.Name+": "+err.Error(), "")
 				continue
+			}
+			if n.Provider == ProviderWindows {
+				// The version alone: Windows gets the EDB installer of it,
+				// not the Linux package release.
+				w := *r
+				w.Version, _, _ = strings.Cut(r.Version, "-")
+				w.OS, w.Packages, w.PackageVersion, w.Repo, w.Extras = n.OS, nil, "", catalog.Repo{}, nil
+				r = &w
 			}
 			c.Release = r
 		}

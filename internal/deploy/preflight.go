@@ -83,7 +83,7 @@ func Preflight(ctx context.Context, p *plan.Plan, defaultTag func(string) string
 		}(i, it)
 	}
 	wg.Wait()
-	var bad []string
+	bad := windowsPreflight(ctx, p)
 	for _, e := range errs {
 		if e != "" {
 			bad = append(bad, e)

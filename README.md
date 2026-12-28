@@ -20,8 +20,9 @@ All 10 checks passed.
 
 1. **Real OS nodes by default.** Each node is a container with systemd, and packages come from the vendor repositories at the exact version you ask for. Package installs are cached as image layers, so a repeat deploy only starts containers and configures them. The images of common combinations are prebuilt every night on ghcr.io, so even a first deploy of them downloads an image instead of installing packages.
 2. **Vendor images with `--fast`.** `--fast`, or `docker-image` on a node, runs the official or vendor image instead, without systemd.
-3. **A step graph, not a playbook.** Every node configures in parallel. A step waits only for what it needs, for example a replica for its source.
-4. **Proof with `verify`.** Each component ships checks that do real work: a row written on the primary is read on every replica, a backup lands in MinIO, PMM lists the service.
+3. **Windows nodes with `os:win2022`.** A Windows Server 2022 virtual machine (KVM, through [dockur/windows](https://github.com/dockur/windows)) with PostgreSQL from the EDB installer. The first deploy installs Windows once, about 13 minutes; then two replicating nodes take 65 s. You get PowerShell with `dblaunch exec`, and Remote Desktop.
+4. **A step graph, not a playbook.** Every node configures in parallel. A step waits only for what it needs, for example a replica for its source.
+5. **Proof with `verify`.** Each component ships checks that do real work: a row written on the primary is read on every replica, a backup lands in MinIO, PMM lists the service.
 
 Warm timings on a 20-core test box, from `docs/TIMINGS.md`:
 

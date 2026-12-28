@@ -195,6 +195,12 @@ func kernelFindings() []Finding {
 	} else if inst >= 0 {
 		fs = append(fs, Finding{Check: "inotify", Status: "ok", Detail: fmt.Sprintf("max_user_instances %d, max_user_watches %d", inst, watches)})
 	}
+	if _, err := os.Stat("/dev/kvm"); err == nil {
+		fs = append(fs, Finding{Check: "KVM", Status: "ok", Detail: "/dev/kvm exists, Windows nodes (os:win2022) work"})
+	} else {
+		fs = append(fs, Finding{Check: "KVM", Status: "warn", Detail: "no /dev/kvm: Windows nodes (os:win2022) run as virtual machines and need it",
+			Fix: "enable virtualization in the BIOS, or nested virtualization in a VM (only if you deploy os:win2022)"})
+	}
 	if _, err := os.Stat("/sys/module/nfsd"); err == nil {
 		fs = append(fs, Finding{Check: "NFS", Status: "ok", Detail: "the nfsd module is loaded, nfs-server works"})
 	} else {

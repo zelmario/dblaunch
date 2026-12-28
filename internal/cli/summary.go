@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/zelmario/dblaunch/internal/windows"
 	"io"
 	"net"
 	"net/url"
@@ -55,6 +56,16 @@ type NodeSummary struct {
 	State      string             `json:"state,omitempty"`
 	Components []ComponentSummary `json:"components"`
 	Kubeconfig string             `json:"kubeconfig,omitempty"`
+	// Windows is how to reach the desktop of a Windows node.
+	Windows *WindowsAccess `json:"windows,omitempty"`
+}
+
+// WindowsAccess is the desktop of a Windows node, published on this host.
+type WindowsAccess struct {
+	RemoteDesktop string `json:"remote_desktop,omitempty"` // host:port for an RDP client
+	Browser       string `json:"browser,omitempty"`        // URL of the screen in a browser
+	User          string `json:"user"`
+	Password      string `json:"password"`
 }
 
 // ComponentSummary is one keyword of a node.
@@ -111,6 +122,13 @@ func buildSummary(ctx context.Context, s docker.Scope, ns *state.Namespace) *Sum
 		} else {
 			node.Container = ctr
 			node.IP, node.State, published = inspectNode(ctx, ctr, s.Network())
+		}
+		if n.Provider == plan.ProviderWindows && node.State == "running" {
+			node.Windows = &WindowsAccess{User: windows.User, Password: windows.Password,
+				RemoteDesktop: localhost(published[windows.PortRDP])}
+			if web := localhost(published[windows.PortWeb]); web != "" {
+				node.Windows.Browser = "http://" + web + "/"
+			}
 		}
 		for _, c := range n.Components {
 			cs := ComponentSummary{Keyword: c.Keyword, Version: componentVersion(c)}
@@ -252,7 +270,7 @@ func printSummary(w io.Writer, sum *Summary) {
 	var rows [][2]string
 	row := func(label, value string) { rows = append(rows, [2]string{"  " + label + ":", value}) }
 	for _, n := range nodes {
-		if len(n.Components) == 0 {
+		if len(n.Components) == 0 && n.Windows == nil {
 			continue
 		}
 		var kws []string
@@ -272,6 +290,9 @@ func printSummary(w io.Writer, sum *Summary) {
 		}
 		if n.State != "" && n.State != "running" {
 			head += ", " + strings.ToUpper(n.State)
+		}
+		if len(kws) == 0 {
+			kws = []string{"Windows only"}
 		}
 		rows = append(rows, [2]string{head + "): " + strings.Join(kws, ", ")})
 		for _, c := range n.Components {
@@ -319,6 +340,16 @@ func printSummary(w io.Writer, sum *Summary) {
 				row(l.Name, where)
 			}
 		}
+		if w := n.Windows; w != nil {
+			row("To open PowerShell on the node", dbl+" exec "+n.Node)
+			if w.RemoteDesktop != "" {
+				row("Remote Desktop", w.RemoteDesktop+" from this host, "+login(w.User, w.Password))
+			}
+			if w.Browser != "" {
+				row("Screen in a browser", w.Browser)
+			}
+			continue
+		}
 		if n.Kubeconfig != "" {
 			row("Kubeconfig", n.Kubeconfig)
 			row("To use kubectl", dbl+" shell "+n.Node)
@@ -362,6 +393,15 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// localhost turns a published 127.0.0.1:port into localhost:port.
+func localhost(hp string) string {
+	if hp == "" {
+		return ""
+	}
+	_, p, _ := net.SplitHostPort(hp)
+	return "localhost:" + p
 }
 
 func login(user, pass string) string {

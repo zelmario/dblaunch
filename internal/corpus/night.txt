@@ -99,3 +99,6 @@ psmdb-kerberos-ldap    | kerberos os:jammy node1 ldap node2 os:jammy psmdb:8.0,k
 psmdb50-ldap-legacy    | ldap node1 ldap-master:node0 psmdb:5.0
 psmdb-ldap-nostart     | ldap node1 ldap-master:node0 psmdb:8.0,start-db=0
 ps-chain-fast          | --fast ps:8.4 node1 ps:8.4,master=node0 node2 ps:8.4,master=node1
+
+# Windows Server 2022 (KVM): the first run builds the cached disks, about 15 minutes
+win-pg17-replica-sql  | os:win2022 pg:17,password=abc,sql=https://raw.githubusercontent.com/zelmario/dblaunch/main/internal/corpus/files/pg-load.sql node1 os:win2022 pg:17,master=node0,password=abc

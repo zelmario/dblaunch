@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/zelmario/dblaunch/internal/keywords"
+	"github.com/zelmario/dblaunch/internal/windows"
 	"io"
 	"os"
 	"runtime"
@@ -165,6 +166,7 @@ func commandLine() []string {
 
 func Main(args []string, stdout, stderr io.Writer) int {
 	invoked = args
+	windows.DataDir = dataDir()
 	root := NewRoot(stdout, stderr)
 	root.SetArgs(args)
 	err := root.Execute()

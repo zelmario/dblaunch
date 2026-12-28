@@ -283,6 +283,36 @@ dblaunch deploy os:bookworm minio node1 os:bookworm psmdb:8.0,replica-set=rs0 pb
 
 Not every vendor builds for every OS. `dblaunch versions <keyword> --os <name>` tells you before you deploy. Two cases worth knowing: AliSQL runs on el7 and el8 only (its builds need OpenSSL 1.0), and Kerberos needs a Debian or Ubuntu node.
 
+### Windows nodes
+
+A customer runs PostgreSQL on Windows, and the problem only shows up there. `os:win2022` gives you a Windows Server 2022 node with PostgreSQL from the EDB installer, the one Windows users install:
+
+```
+dblaunch deploy os:win2022 pg:17
+dblaunch deploy os:win2022 pg:17 node1 os:win2022 pg:17,master=node0
+```
+
+Each node is a KVM virtual machine in a container, run by [dockur/windows](https://github.com/dockur/windows). The first deploy downloads Microsoft's evaluation ISO (5 GB, 4 minutes on our test host), installs Windows (5 minutes) and PostgreSQL (4 minutes) once. dbLaunch keeps both disks as Docker volumes (`dblaunch-windows-*`), so later deploys start every node from a copy: two replicating PostgreSQL nodes take 65 s, a bare Windows node 23 s.
+
+Get in the way you get into any node, plus the desktop:
+
+| What | How |
+|---|---|
+| PowerShell | `dblaunch exec node0`, or `dblaunch exec node0 -- Get-Service postgres*` |
+| psql | `dblaunch exec node0 -- psql`, or port 5432 at the node address from Linux |
+| Remote Desktop | the `localhost` port `info` shows, user `dba`, password `secret` |
+| The screen in a browser | the `http://localhost` URL `info` shows |
+
+On a remote Docker host, open a tunnel first: `ssh -L <rdp port>:127.0.0.1:<rdp port> -L <browser port>:127.0.0.1:<browser port> host`.
+
+What you need and what to know:
+
+- **KVM on the Docker host** (`/dev/kvm`), an x86_64 host, and the `ssh` client on the machine you run dblaunch from. Linux has KVM when virtualization is on in the BIOS, and Docker Desktop with WSL 2 passes it to containers; Docker Desktop on a Mac has none. `dblaunch doctor` tells you on Linux.
+- **4 GB of RAM per node** (`--memory` changes it) and about 10 GB of disk per node, beside 20 GB of cached disks and the 1 GB dockur image. `docker system df` shows each disk at 64 GB: that is its size inside Windows, not what it takes on the host.
+- **Evaluation license.** Windows Server evaluation runs 180 days from the cached install, and Microsoft does not allow redistributing it: each host builds its own disks, and no image is published.
+- **PostgreSQL options on Windows:** `master=`, `password=` and `sql=`. Physical replication works between Windows nodes only: PostgreSQL cannot stream between Windows and Linux. A replica takes about 30 s to copy even an empty primary: the Windows server is slow to serve a base backup.
+- **Not yet:** MySQL, Percona Server and MongoDB on Windows, Windows Server 2025, and the PostgreSQL tools (Patroni, pgBackRest, PgBouncer) on a Windows node. `plan` refuses them with exit code 8.
+
 ## Node options reference
 
 These are the options you will use most. `dblaunch deploy help <keyword>` lists every option of a keyword with its default.

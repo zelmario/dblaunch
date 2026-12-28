@@ -281,3 +281,51 @@ func TestPMMClientFollowsServer(t *testing.T) {
 		t.Error("a PMM 3 client of a PMM 2 server was accepted")
 	}
 }
+
+// Windows nodes run PostgreSQL for now; what they do not run yet fails in
+// plan, before a 5 GB ISO is downloaded.
+func TestWindowsNodes(t *testing.T) {
+	good := []string{
+		"os:win2022 pg:17",
+		"os:windows-server-2022 pg:17 node1 os:win2022 pg:17,master=node0",
+		"os:win2022 pg:16,password=abc,sql=https://example.com/a.sql",
+		"os:win2022",
+		"os:win2022 pg:17 node1 ps:8.4",
+	}
+	for _, a := range good {
+		p, errs := Build(strings.Fields(a), Options{})
+		if !errs.Empty() {
+			t.Errorf("refused %s: %v", a, errs)
+			continue
+		}
+		if p.Nodes[0].Provider != ProviderWindows || p.Nodes[0].OS != "win2022" {
+			t.Errorf("%s: node0 is %s %s", a, p.Nodes[0].Provider, p.Nodes[0].OS)
+		}
+	}
+	if p, _ := Build(strings.Fields("os:win2022 pg:17"), Options{Fast: true}); p.Nodes[0].Provider != ProviderWindows {
+		t.Errorf("--fast made a Windows node %s", p.Nodes[0].Provider)
+	}
+	bad := map[string]int{
+		"os:win2022 ps:8.4":                         CodeUnknownOption,
+		"os:win2022 psmdb:8.0":                      CodeUnknownOption,
+		"os:win2022 pg:17 patroni":                  CodeUnknownOption,
+		"os:win2022 pg:17,wal=logical":              CodeUnknownOption,
+		"os:win2022 pg:17 node1 pg:17,master=node0": CodeUnknownOption,
+		"pg:17 node1 os:win2022 pg:17,master=node0": CodeUnknownOption,
+		"os:win2022 pg:17,docker-image":             CodeImageMixed,
+		"os:win2019 pg:17":                          CodeUnknownVersion,
+	}
+	for a, code := range bad {
+		_, errs := Build(strings.Fields(a), Options{})
+		if errs.Empty() {
+			t.Errorf("accepted: %s", a)
+			continue
+		}
+		if errs.ExitCode() != code {
+			t.Errorf("%s: code %d, want %d (%v)", a, errs.ExitCode(), code, errs)
+		}
+	}
+	if _, errs := Build(strings.Fields("os:win2022 pg:17"), Options{Arch: "aarch64"}); errs.Empty() {
+		t.Errorf("accepted Windows on aarch64")
+	}
+}

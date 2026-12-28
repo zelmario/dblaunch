@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"github.com/zelmario/dblaunch/internal/windows"
 	"sort"
 	"strconv"
 	"strings"
@@ -172,6 +173,17 @@ func execCmd(g *globals) *cobra.Command {
 			if !ok {
 				return exitf(plan.CodeError, "%q is not a node name", node)
 			}
+			if ctr := g.scope().Container(dsl.NodeName(idx)); nodeProvider(ctr) == plan.ProviderWindows {
+				// PowerShell over SSH: Windows has no docker exec.
+				code, err := windows.Interactive(cmd.Context(), ctr, command, isTerminal())
+				if err != nil {
+					return exitf(plan.CodeError, "Error: %v", err)
+				}
+				if code != 0 {
+					return &ExitError{Code: code, Err: fmt.Errorf("")}
+				}
+				return nil
+			}
 			dargs := []string{"exec", "-i", "-u", "0"}
 			if isTerminal() {
 				dargs = append(dargs, "-t")
@@ -336,7 +348,13 @@ removed first.`,
 
 // osNode reports whether a container is a real OS node (systemd, bash, the
 // profile dbLaunch writes), as opposed to a vendor image.
-func osNode(container string) bool {
+func osNode(container string) bool { return nodeProvider(container) == plan.ProviderOS }
+
+// nodeProvider returns the provider label of a node container, or "".
+func nodeProvider(container string) string {
 	out, err := docker.Run(context.Background(), "inspect", "-f", `{{index .Config.Labels "`+docker.LabelProvider+`"}}`, container)
-	return err == nil && strings.TrimSpace(out) == plan.ProviderOS
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
 }

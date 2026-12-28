@@ -31,7 +31,7 @@ dblaunch deploy [node0 keywords] node1 [keywords] node2 [keywords] ...
 - Arguments before the first `nodeN` belong to `node0`.
 - Each keyword is `keyword[:version][,option=value][,flag]`, for example `ps:8.4,master=node0`.
 - Options that name a node wire nodes together: `master=node0`, `s3=node0/backup`, `server=node0:8443`, `mongos-cfg:cfg0/node3`.
-- `os:el9`, `os:jammy`, `os:noble`, `os:bookworm` and others pick a node's OS. The default is el8.
+- `os:el9`, `os:jammy`, `os:noble`, `os:bookworm` and others pick a node's OS. The default is el8. `os:win2022 pg:17` is a Windows Server node with PostgreSQL (KVM needed; the first deploy takes about 15 minutes, later ones seconds); `dblaunch exec` opens PowerShell there.
 - Versions: `dblaunch versions ps` lists what can be deployed. `ps:8.4` takes the newest 8.4; `ps:8.4.3-3` pins a release.
 
 `dblaunch deploy help` prints the examples, `dblaunch deploy help keywords` the keywords, and `dblaunch deploy help <keyword>` the options of one keyword with their defaults. Read them instead of guessing an option.
