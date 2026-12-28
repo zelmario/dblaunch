@@ -121,6 +121,8 @@ $ dblaunch -n corpus test all --skip-os el7
 
 ## Documentation
 
+- `docs/WINDOWS.md`: Windows Server nodes with PostgreSQL: how they work, how to get in, and how to troubleshoot PostgreSQL on Windows.
+- `docs/TODO.md`: work decided but not done yet.
 - `docs/CATALOG.md`: how the version catalogue is built from the vendor repositories, and how to regenerate it.
 - `docs/CONTRACT.md`: what dbLaunch keeps from anydbver (syntax, meaning, exit codes) and what each deploy must deliver.
 - `docs/TIMINGS.md`: measured deploy times.

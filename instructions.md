@@ -313,6 +313,8 @@ What you need and what to know:
 - **PostgreSQL options on Windows:** `master=`, `password=` and `sql=`. Physical replication works between Windows nodes only: PostgreSQL cannot stream between Windows and Linux. A replica takes about 30 s to copy even an empty primary: the Windows server is slow to serve a base backup.
 - **Not yet:** MySQL, Percona Server and MongoDB on Windows, Windows Server 2025, and the PostgreSQL tools (Patroni, pgBackRest, PgBouncer) on a Windows node. `plan` refuses them with exit code 8.
 
+The full guide, with troubleshooting commands for PostgreSQL on Windows and how to manage the cached disks, is [docs/WINDOWS.md](docs/WINDOWS.md).
+
 ## Node options reference
 
 These are the options you will use most. `dblaunch deploy help <keyword>` lists every option of a keyword with its default.
