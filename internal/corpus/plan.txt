@@ -38,3 +38,4 @@
 8 | only crunchy exposes | k3d k8s-pxc:1.20.0,expose
 8 | expose needs a port  | ps:8.4,expose
 8 | PBM needs pbm-agent next to every mongod | minio:docker-image node1 psmdb:8.0,replica-set=rs0 node2 psmdb:8.0,replica-set=rs0,master=node1 pbm:latest,s3=node0/backup
+0 | pmm-client           | ps:8.4 pmm-client

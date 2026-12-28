@@ -257,6 +257,9 @@ func TestRefTargets(t *testing.T) {
 		"pmm-server:docker-image node1 ps:8.4 pmm-client:server=node0",
 		"ps:8.4 node1 percona-proxysql:master=node0",
 		"pg:17 node1 barman:source=node0",
+		// Installed but not registered: the prebuilt images (0.3.10 broke them).
+		"ps:8.4 pmm-client",
+		"psmdb:8.0 pbm pmm-client",
 	}
 	for _, a := range good {
 		if _, errs := Build(strings.Fields(a), Options{}); !errs.Empty() {

@@ -192,8 +192,10 @@ var refTargets = map[string]map[string][]string{
 	"haproxy-patroni":        {"haproxy-patroni": {"patroni"}},
 }
 
-// requiredRefs are options a keyword cannot work without.
-var requiredRefs = map[string]string{"nfs-client": "server", "pmm-client": "server"}
+// requiredRefs are options a keyword cannot work without. pmm-client is not
+// here: without server= it installs the client unregistered, which is how
+// the prebuilt images carry it.
+var requiredRefs = map[string]string{"nfs-client": "server"}
 
 // checkGTIDModes refuses async replication between a server with GTIDs and
 // one without (nogtid): MySQL stops it with "gtid_mode=OFF on the source,
@@ -278,7 +280,7 @@ func checkRefTargets(p *Plan, errs *Errors) {
 	}
 	for _, n := range p.Nodes {
 		for _, c := range n.Components {
-			if opt, ok := requiredRefs[c.Keyword]; ok && c.Options[opt] == "" && !(c.Keyword == "pmm-client" && c.Options["mysql"] != "") {
+			if opt, ok := requiredRefs[c.Keyword]; ok && c.Options[opt] == "" {
 				errs.add(CodeUnknownOption, fmt.Sprintf("%s: %s needs %s=nodeN", n.Name, c.Keyword, opt),
 					fmt.Sprintf("Name the node it uses: %s:%s=node0", c.Keyword, opt))
 			}
