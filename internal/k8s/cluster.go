@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -121,7 +123,10 @@ func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOp
 	}
 	args := []string{"cluster", "create", name, "--network", s.Network(),
 		"--agents", strconv.Itoa(o.Nodes - 1), "--wait", "--timeout", "300s",
-		"--kubeconfig-update-default", "--kubeconfig-switch-context"}
+		"--kubeconfig-update-default", "--kubeconfig-switch-context",
+		// k3d's rollback deletes the node that failed with its log: keep
+		// it, read why, then delete the cluster ourselves.
+		"--no-rollback"}
 	if o.Version != "" && o.Version != "latest" {
 		args = append(args, "--image", "rancher/k3s:"+o.Version)
 	} else if cg, _ := docker.Run(ctx, "info", "-f", "{{.CgroupVersion}}"); strings.TrimSpace(cg) == "1" {
@@ -164,7 +169,9 @@ func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOp
 		args = append(args, "--registry-config", reg)
 	}
 	if _, err := run(ctx, nil, "k3d", args...); err != nil {
-		return err
+		why := failedNodes(ctx, name)
+		_, _ = run(ctx, nil, "k3d", "cluster", "delete", name)
+		return fmt.Errorf("%w%s", err, why)
 	}
 	if o.CPUs != "" {
 		out, _ := docker.Run(ctx, "ps", "-q", "--filter", "label=k3d.cluster="+name, "--filter", "label=k3d.role")
@@ -361,3 +368,53 @@ type stopError struct{ err error }
 func (e *stopError) Error() string { return e.err.Error() }
 
 func stop(err error) error { return &stopError{err} }
+
+// failedNodes returns the last error lines of the k3d nodes of a cluster
+// that are not running, and a hint when they ran out of inotify instances.
+func failedNodes(ctx context.Context, cluster string) string {
+	out, _ := docker.Run(ctx, "ps", "-a", "--filter", "label=k3d.cluster="+cluster,
+		"--format", "{{.Names}}\t{{.Status}}")
+	var b strings.Builder
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(line, "\t", 2)
+		if len(f) != 2 || strings.HasPrefix(f[1], "Up") {
+			continue
+		}
+		logs, _ := exec.CommandContext(ctx, "docker", "logs", "--tail", "200", f[0]).CombinedOutput()
+		if lines := errorLines(string(logs), 8); len(lines) > 0 {
+			fmt.Fprintf(&b, "\n%s (%s) logged:\n  %s", f[0], f[1], strings.Join(lines, "\n  "))
+		}
+	}
+	if strings.Contains(b.String(), "too many open files") {
+		b.WriteString("\nThe host ran out of inotify instances. Raise the limit and deploy again:" +
+			"\n  sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288")
+	}
+	return b.String()
+}
+
+// stamp matches the timestamps of k3s and klog lines.
+var stamp = regexp.MustCompile(`time="[^"]*"|^[EWIF]\d{4} [0-9:.]+`)
+
+// errorLines returns the last n distinct lines of a k3s log that report
+// an error. A node that restarts logs the same error each time.
+func errorLines(log string, n int) []string {
+	var keep []string
+	seen := map[string]bool{}
+	for _, l := range strings.Split(log, "\n") {
+		if key := stamp.ReplaceAllString(l, ""); seen[key] {
+			continue
+		} else {
+			seen[key] = true
+		}
+		low := strings.ToLower(l)
+		if strings.Contains(low, "level=fatal") || strings.Contains(low, "level=error") ||
+			strings.HasPrefix(l, "E") && len(l) > 5 && l[1] >= '0' && l[1] <= '9' ||
+			strings.Contains(low, "too many open files") || strings.Contains(low, "panic:") {
+			keep = append(keep, strings.TrimSpace(l))
+		}
+	}
+	if len(keep) > n {
+		keep = keep[len(keep)-n:]
+	}
+	return keep
+}
