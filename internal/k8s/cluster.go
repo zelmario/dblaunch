@@ -168,6 +168,7 @@ func CreateCluster(ctx context.Context, s docker.Scope, node string, o ClusterOp
 	if err == nil {
 		args = append(args, "--registry-config", reg)
 	}
+	raiseInotify(ctx)
 	if _, err := run(ctx, nil, "k3d", args...); err != nil {
 		why := failedNodes(ctx, name)
 		_, _ = run(ctx, nil, "k3d", "cluster", "delete", name)
@@ -369,6 +370,21 @@ func (e *stopError) Error() string { return e.err.Error() }
 
 func stop(err error) error { return &stopError{err} }
 
+// raiseInotify raises the host's inotify limits to what k3d needs, as
+// sysctl would, and never lowers them. Every k3s node and pod container runs
+// as root on the host, and they share root's inotify instances: with the
+// common default of 128, a host that runs anything else leaves too few, and
+// k3s 1.35 agents exit at start with "failed to create image import
+// watcher: too many open files". Docker is root, so a privileged container
+// can write the setting without sudo. Best effort: rootless Docker cannot,
+// and the error of a failed node then says how to raise it by hand.
+func raiseInotify(ctx context.Context) {
+	_, _ = docker.Run(ctx, "run", "--rm", "--privileged", "--entrypoint", "sh", "registry:2", "-c",
+		`raise() { [ "$(cat $1)" -ge $2 ] 2>/dev/null || echo $2 > $1; }
+raise /proc/sys/fs/inotify/max_user_instances 512
+raise /proc/sys/fs/inotify/max_user_watches 524288`)
+}
+
 // failedNodes returns the last error lines of the k3d nodes of a cluster
 // that are not running, and a hint when they ran out of inotify instances.
 func failedNodes(ctx context.Context, cluster string) string {
@@ -387,7 +403,7 @@ func failedNodes(ctx context.Context, cluster string) string {
 	}
 	if strings.Contains(b.String(), "too many open files") {
 		b.WriteString("\nThe host ran out of inotify instances. Raise the limit and deploy again:" +
-			"\n  sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288")
+			"\n  sudo sysctl fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=524288")
 	}
 	return b.String()
 }

@@ -834,7 +834,7 @@ Output omitted
 3. **A deploy failed (exit 4).** The failing step prints its output. Run it again with `--verbose` to see every step. `dblaunch exec nodeN` lets you look at the node, and `journalctl -u <service>` shows the service log.
 4. **The first deploy of a combination is slow.** It builds an image: package downloads dominate. Later deploys reuse it. The status line shows what is running.
 5. **You cannot reach a node address from the host.** On Docker Desktop (macOS, Windows, WSL), node addresses work between nodes but not from the host. Use `dblaunch exec`, or publish a port with `expose=` (`port=` for PMM). The deploy summary says when this applies.
-6. **k3d pods fail with "too many open files".** Raise the inotify limits: `sudo sysctl fs.inotify.max_user_instances=512 fs.inotify.max_user_watches=524288`. `dblaunch doctor` says when they are low.
+6. **k3d nodes fail with "too many open files".** Every k3s node and pod runs as root on the host, and they share root's inotify instances. With the common default of 128, k3s 1.35 agents exit at start with `failed to create image import watcher: too many open files`. A k3d deploy raises the limits to 512 instances and 524288 watches through a privileged container, and never lowers them. Rootless Docker cannot, so raise them by hand: `sudo sysctl fs.inotify.max_user_instances=1024 fs.inotify.max_user_watches=524288`. `dblaunch doctor` says when they are low.
 7. **k3d deploys fail to pull images.** Large images over a slow link time out. `k3d:registry-cache=URL` points k3d at a registry mirror.
 
 ## Where to go next

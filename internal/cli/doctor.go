@@ -178,8 +178,9 @@ func kernelFindings() []Finding {
 		n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 		return n
 	}
-	// k3d runs k3s, whose kubelet and pods watch many files; the common
-	// default of 128 inotify instances breaks a second cluster.
+	// k3d runs k3s, whose nodes and pods share root's inotify instances; with
+	// the common default of 128, k3s 1.35 agents exit at start. A k3d deploy
+	// raises the limits itself (k8s.raiseInotify) when Docker lets it.
 	inst, watches := read("/proc/sys/fs/inotify/max_user_instances"), read("/proc/sys/fs/inotify/max_user_watches")
 	var raise []string
 	if inst >= 0 && inst < 512 {
@@ -190,7 +191,7 @@ func kernelFindings() []Finding {
 	}
 	if len(raise) > 0 {
 		fs = append(fs, Finding{Check: "inotify", Status: "warn",
-			Detail: fmt.Sprintf("max_user_instances %d, max_user_watches %d: k3d pods can fail with \"too many open files\"", inst, watches),
+			Detail: fmt.Sprintf("max_user_instances %d, max_user_watches %d: k3d deploys raise them to 512 and 524288, as k3s nodes fail with \"too many open files\" below that", inst, watches),
 			Fix:    "sudo sysctl " + strings.Join(raise, " ")})
 	} else if inst >= 0 {
 		fs = append(fs, Finding{Check: "inotify", Status: "ok", Detail: fmt.Sprintf("max_user_instances %d, max_user_watches %d", inst, watches)})
